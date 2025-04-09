@@ -1,0 +1,155 @@
+/*
+  gcell.h
+  - header file for class "mantle" to solve magma ocean solidication
+  
+  Created by Yoshi Miyazaki on Apr 17, 2017
+ */
+
+#ifndef MO_gcell
+#define MO_gcell
+
+#include "../mo_thermodynamics/CGgibbsmin.h"
+#include "../const.h"
+#include "const_MO.h"
+
+const int is_settle = 0;
+const int is_compact = 0;
+
+/*--------------------------------------------------------------------------
+ // Def of class: gcell
+ ---------------------------------------------------------------------------*/
+class gcell{
+ public:
+    gcell();
+    gcell(const double r0, const double T0, const double P0, const double dP0,
+          const tensor1d<double> n_init, const string s_list);
+    gcell operator=(const gcell&);  /* assginment */
+    
+    void             setr(double r0){ r = r0;};
+    void             setT(double T0){ T = T0;};
+    void             setP(double P0){ P = P0;};
+    void             setdP(double d0){ dP = d0;};
+    void             setrho(double rho0) { rho  = rho0; };
+    void             setrhos(double rho0){ rhos = rho0; };
+    void             setrhol(double rho0){ rhol = rho0; };
+    void             set_list(string _s);
+    void             set_meltC (tensor1d<double> _v){ n_melt = _v; };
+    void             set_solidC(tensor1d<double> _v){ n_solid= _v; };
+    
+    double           getr(){return r;};
+    double           getT(){return T;};
+    double           getP(){return P;};
+    double           getdP(){return dP;};
+    double           getrho()    {return rho;   };
+    double           getrhos()   {return rhos;  };
+    double           getrhol()   {return rhol;  };
+    double           getalpha()  {return alpha; };
+    double           getCp()     {return Cp; };
+    double           getdphidT() {return dphidT; };
+    Matrix<double>   get_massm() {return massm;  };
+    tensor1d<double> get_meltC() {return n_melt; };
+    tensor1d<double> get_solidC(){return n_solid;};
+    tensor1d<double> get_totalC(){return n_melt+n_solid;};
+    tensor1d<double> get_masvec(){return mass_spec;};
+    
+    void             Gibbsmin_CG();
+    double           melt_fraction();
+    double           adiabat();
+    
+    void             find_pointer();
+    double           recalc_adiabat(double plus = 10);
+
+ private:
+    double           r;
+    double           T;
+    double           P;
+    double           dP;
+    double           rho;
+    double           rhos;
+    double           rhol;
+    double           alpha;
+    double           Cp;        /* in J/(K*kg) */
+    double           dphidT;
+    
+    string           list_txt;
+    Matrix<double>   massm;
+    tensor1d<double> n_melt;
+    tensor1d<double> n_solid;
+    tensor1d<double> mass_spec;
+    int              m_comp;    /* size of n_melt & n_solid */
+    
+    void             adjust_zero(tensor1d<double>&);
+};
+
+/*--------------------------------------------------------------------------
+ // Def of class: magma_ocean
+ ---------------------------------------------------------------------------*/
+class magma_ocean{
+ public:
+    magma_ocean(const int&, const double&, const double&, const double&, const initcomp&);
+    void  next(double);
+    void  output(string);
+    void  read_input(string);
+    
+    void  setTsurf(double Ts){ Tsurf = Ts; }
+    void  setTcore(double Tc){ Tcore = Tc; }
+    
+    double getTcore(){ return Tcore; }
+    
+ private:
+    double            etal0  = 10.;
+    double            mfcrit = 0.4;
+    double            dH     = 1e6;
+    double            Lboun  = 50e3;
+    
+    int               n;
+    tensor1d<gcell>   magma;
+    tensor1d<double>  r_stag;
+    tensor1d<double>  v_perc;
+    tensor1d<double>  c_w;
+    tensor1d<double>  M_layer;
+    
+    int              isep;
+    double           rsolid;
+
+    double           kappa_prev;
+    
+    /* atmosphere & core temperatuers */
+    double           Tsurf;
+    double           Tcore;
+    
+    /* atmosphere related */
+    tensor1d<double> v_Fconv;
+    tensor1d<double> v_Tsurf;
+
+    void                   read_Fconv_Tsurf(string);
+    double                 Tsurf2F(double);
+    tuple<double, double>  calc_Tsurf(double, double);
+    tuple<double, double>  df_surf(double, double, double);
+    
+    /* density & thermal stucture */
+    double  calc_density_BM(double);
+    void    therm_structure(double);
+    void    therm_structure_liq(double);
+
+    /* mantle thermal evolution */
+    void    set_rigid_boundary(double);
+    double  find_rigid_boundary();
+    double  solid_convection(double);
+    void    compact(double);
+    double  dTliq_Tsol(double);
+    double  heat_capacity(double, double);
+    double  calc_Trheo(int, double);
+
+    /* old functions */
+    void    grain_settle();
+    void    homogenize();
+    
+    /* solver */
+    void   solve_Crank_Nicolson(tensor1d<double>&, tensor1d<double>&, tensor1d<double>&, tensor1d<double>&);
+    void   solve_tridiag       (tensor1d<double>&, tensor1d<double>&, tensor1d<double>&, tensor1d<double>&);
+    void   solve_explicit      (tensor1d<double>&, tensor1d<double>&, tensor1d<double>&, tensor1d<double>&);
+    
+};
+
+#endif
