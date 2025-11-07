@@ -40,7 +40,7 @@ magma_ocean::magma_ocean(const int& n0, const double& rmin, const double& rmax,
     */
     
     n = n0;   isep = 0;
-    
+
     double     dr = (rmax - rmin)/(n-1);
     double     T  = Tpotl;
     string     list_species = obj_init.getlist();
@@ -49,17 +49,17 @@ magma_ocean::magma_ocean(const int& n0, const double& rmin, const double& rmax,
     /*
       prepare grid
      */
-    tensor1d<double> vP(0.0, n);
     double            P  = 0;      /* assume that MO reaches the surface */
+    tensor1d<double> vP(0.0, n);
     for (int i=(n-1); i>=0; i--){
-	vP[i] = P;
-
-	// calculate pressure
+	vP[i] = P;	
+	
+	// calculate density & pressure
         double rhom = calc_density_BM(P);
         double dP   = rhom*g*dr;
 	
         int div = 100;
-        for (int j=div; j>=0; j--){
+        for (int j=div; j>0; j--){
             rhom = calc_density_BM(P);
             dP = rhom*g*(dr/div);
             P += dP;
@@ -69,7 +69,7 @@ magma_ocean::magma_ocean(const int& n0, const double& rmin, const double& rmax,
     for (int i=0; i<n; i++){
 	P = vP[i];
 	
-        double r  = rmin + dr*i;
+        double r    = rmin + dr*i;
         double rhom = calc_density_BM(P);
         double dP   = rhom*g*dr;
         tensor1d<double>  n_here = n_init*square(r/rmax);
@@ -77,8 +77,8 @@ magma_ocean::magma_ocean(const int& n0, const double& rmin, const double& rmax,
 	gcell cell(r, T, P, dP, n_here, list_species);
 	
         cell.setrho(rhom);
-        cell.setrhos(0.0);
-        cell.setrhol(0.0);
+        cell.setrhos(rhom);
+        cell.setrhol(rhom);
 	
 	magma.push_back(cell);
     }
@@ -96,16 +96,15 @@ magma_ocean::magma_ocean(const int& n0, const double& rmin, const double& rmax,
     
     /* calc the mass of each layer */
     M_layer.resize(0.0, n);
-    for (int i=0; i<(n-1); i++){
+    for (int i=0; i<n; i++){
 	double ra  = magma[i].getr();
-	double rb  = magma[i+1].getr();
+	double rb  = ra + dr;
 	double rho = magma[i].getrho();
 	
 	M_layer[i] = 4./3*pi*(rb*rb*rb-ra*ra*ra)*rho;
 
 	// cout << magma[i].getP()/1e9 << "\t" << M_layer[i] << endl;
     }
-
     
     /* for volatiles */
     v_perc.resize(0.0, n);
@@ -115,12 +114,13 @@ magma_ocean::magma_ocean(const int& n0, const double& rmin, const double& rmax,
        initialize atmosphere object 
        (import the results of petitRADTRANS )
     */
-    read_Fconv_Tsurf("./mo_atmos/flux_C1-H05O.txt");
+    read_Fconv_Tsurf("./mo_atmos/flux_C2-H10_CHILI.txt");
     Tsurf = 2000.;
     kappa_prev = 0.;
     
     /* calc initial temperature profile */
-    set_rigid_boundary(Tpotl);
+    // set_rigid_boundary(Tpotl);
+    set_adiabat(Tpotl);
     therm_structure(Tpotl);  /* solve for the melt fraction
 				under initial temperature profile */
     
@@ -141,6 +141,22 @@ double magma_ocean::find_rigid_boundary(){
             break;
         }
     }
+
+    /* find the depth below which the layer becomes basal magma ocean */
+    ibmo = 0;
+    double mfbmo = 0.8;
+    if (magma[0].melt_fraction() < mfbmo and isep > 0){
+	return rrigid;
+    }else{
+	for (int i=0; i<isep; i++){
+	    if (magma[i].melt_fraction() < mfbmo){
+		cout << "basal magma ocean: ibmo = " << i << endl;
+		ibmo = i;
+		break;
+	    }
+	}
+    }
+
     return rrigid;
 }
 void magma_ocean::therm_structure(double Tpotl){
@@ -153,7 +169,10 @@ void magma_ocean::therm_structure(double Tpotl){
     /* rigid magma ocean region does NOT follow adiabat gradient... */
     for (int i=isep; i>=0; i--){
 	magma[i].Gibbsmin_CG();
-	cout << "At height " << i << " -- T = " << setw(7) << magma[i].getT() << "\t phi = " << magma[i].melt_fraction() << " \t" << endl;
+
+	if (i%10 == 0){
+	    cout << "At height " << i << " -- T = " << setw(7) << magma[i].getT() << "\t phi = " << magma[i].melt_fraction() << " \t" << endl;
+	}
     }
 }
 double magma_ocean::dTliq_Tsol(double P){
@@ -199,7 +218,7 @@ void magma_ocean::next(double dt){
     double rrigi = magma[isep].getr();
     double rsurf = magma[n-1].getr();
     double rcore = magma[0].getr();
-
+    
     double Lm = rsurf - rrigi;     /* depth of soft  magma ocean */
 
     // for core heat flux
@@ -218,7 +237,8 @@ void magma_ocean::next(double dt){
     
     /* thermal evolution of mushy layer 
        1. set the boundary between liquid-mushy layers */
-    set_rigid_boundary(Tpotl);
+    // set_rigid_boundary(Tpotl);
+    set_adiabat(Tpotl);
     double Frb = solid_convection(dt);  /* solve for instability */
     cout << "solid convection done." << endl;
     
@@ -239,8 +259,8 @@ void magma_ocean::next(double dt){
     /* thermal evolution of liquid layer  */
     double delT = (Fsurf - Frb)*dt/Cpmagma, Tbot = magma[isep+1].getT();
     Tpotl -= delT; // Tbot -= delT;
-    // magma[isep+1].setT(Tbot);
-    
+    if (isnan(Tpotl)){ exit(2); }
+    // magma[isep+1].setT(Tbot);}    
     cout << "Tpotl =  "<<Tpotl<<" K. Lm = "<< Lm <<  "\t Tsurf: "<< Tsurf << "\t Tsep: " << Tbot <<endl;
     cout << "delT: " << delT << "\t Cpmagma: " << Cpmagma << "\t Fsurf: " << Fsurf << " v.s. " << Frb << endl;
     
@@ -252,6 +272,7 @@ void magma_ocean::next(double dt){
     
     cout << "N" << endl;
 }
+
 void magma_ocean::set_rigid_boundary(double Tpotl){
     /* calc the rheological transition pressure from the MO potential T (Tpotl)
        ... the liquid part of MO has an adiabat, 
@@ -262,7 +283,7 @@ void magma_ocean::set_rigid_boundary(double Tpotl){
 	double Prheo_low = (0.0634*Tpotl - 113.62)*1e9;
 	if (Prheo_low < Prheo){ Prheo = Prheo_low; }
     }
-
+    
     /* Prheo from the previous step */
     double Prheo_now = magma[isep].getP();
     cout << Tpotl << "K \t MO solidifies below " << Prheo/1e9 << " GPa. Now " << Prheo_now/1e9 << endl;
@@ -276,7 +297,7 @@ void magma_ocean::set_rigid_boundary(double Tpotl){
 	   but at the beginning of solidification, i = 0 has to be calculated as well. 
 	   Thus, isep is manually set to -1 so that the loop calcs i = 0 */
 	if (isep == 0){ isep = -1; }
-
+	
 	/* set the T and equilibrium composition of the solidified region 
 	   so that phi = 0.4 */
 	for (int i=isep+1; i<n; i++){
@@ -284,7 +305,7 @@ void magma_ocean::set_rigid_boundary(double Tpotl){
 
 	    /* if i=i is deeper than the rheological front */
 	    if (Phere > Prheo){
-		double Tnew  = calc_Trheo(i, Phere);
+		double Tnew  = calc_Trheo(i, Phere, mfcrit);
 		magma[i].setT(Tnew);
 		magma[i].Gibbsmin_CG();
 		cout << "solidified at " << i << "\t" << Phere/1e9 << " GPa \t" << Tnew << " K , phi = " << magma[i].melt_fraction() << endl;
@@ -302,7 +323,7 @@ void magma_ocean::set_rigid_boundary(double Tpotl){
     }
     cout << "fin: set_rigid_boundary at " << isep << "\t" << magma[isep].getT() << "\t" << magma[isep+1].getT() << endl;
 }
-double magma_ocean::calc_Trheo(int i, double P){
+double magma_ocean::calc_Trheo(int i, double P, double mf_target){
     double PGPa = P/1e9;
     
     double T0 = 1000 + PGPa*10, T1 = 3000 + PGPa*20;
@@ -320,8 +341,8 @@ double magma_ocean::calc_Trheo(int i, double P){
 	magma[i].Gibbsmin_CG();
 	double mfA = magma[i].melt_fraction();
 	
-	if (mfA > mfcrit){ T1 = TA;  mf1 = mfA; }
-	else             { T0 = TA;  mf0 = mfA; }
+	if (mfA > mf_target){ T1 = TA;  mf1 = mfA; }
+	else                { T0 = TA;  mf0 = mfA; }
     }
     
     return (T0 + T1)*.5;
@@ -336,7 +357,7 @@ double magma_ocean::calc_Trheo(int i, double P){
 double magma_ocean::solid_convection(double dt){
     double dr    = magma[1].getr() - magma[0].getr();
     double rbase = magma[0].getr() - dr;
-    double kappah_max = 2000;
+    double kappah_max = 3000;
     
     double div = dt/(dr*dr) * kappah_max*4;
     cout << "div by " << div << "\t kappa max = " << kappa_prev << endl;
@@ -390,8 +411,7 @@ double magma_ocean::solid_convection(double dt){
 	
 	/* A. calc temperature gradient */
 	for (int i=isep; i>=0; i--){
-	    double rho = magma[i].getrho();
-	    dTdr[i]    = (T[i]-T[i+1])/dr;
+	    dTdr[i] = (T[i]-T[i+1])/dr;
 
 	    /* 
 	       calc superadiabaticity 
@@ -415,13 +435,20 @@ double magma_ocean::solid_convection(double dt){
 	/* estimate effective thermal diffusivity */
 	for (int i=isep; i>=0; i--){
 	    /* mixing length */
-	    double Lbot = magma[i].getr() - rbase;
-	    double Ltop = magma[isep+1].getr() - magma[i].getr();
+	    double Lbot = magma[i].getr()   - rbase;
+	    double Ltop = magma[n-1].getr() - magma[i].getr();
 
+	    if (ibmo > 0){
+		if     (i>=ibmo){ Lbot = magma[i].getr()   - magma[ibmo].getr(); }
+		else if(i <ibmo){ Ltop = magma[ibmo].getr()- magma[i].getr();    }
+	    }
+	    
 	    /* set mixing length as the distance to the nearest boundary layer */
 	    double Lrheo = Lbot;
-	    if (Ltop < Lboun) Ltop = Lboun;  // boundary deforming effect
+	    // if (Ltop < Lboun) Ltop = Lboun;  // boundary deforming effect
 	    if (Ltop < Lrheo) Lrheo = Ltop;
+
+	    if (Lrheo == 0){ Lrheo = dr; }
 
 	    Lrheo *= 2.5;  // Wagner et al. 2019
 	    
@@ -451,17 +478,23 @@ double magma_ocean::solid_convection(double dt){
 	   r2*dr * Cp * dT/dt = -r2*kappah*CpSi*(dT/dz)_up + r2*kappah*CpSi*(dT/dz)_down
 	   <-- This corresponds to RHS[0]
 	*/
-	tensor1d<double> RHS(0.0, n);
+	tensor1d<double> RHS(0.0, n), RHS_c(0.0, n);
 	for (int i=isep; i>=1; i--){
-	    double r    = magma[i].getr();
 	    double Cp   = CpSi + dH*magma[i].getdphidT();
 	    double rhup = magma[i].getrho(), rhdn = magma[i-1].getrho();
 	    double V    = (cube(r_stag[i]) - cube(r_stag[i-1]))/3.;
-	    
+
+	    /* dT/dt */
 	    RHS[i] = - (r_stag[i]*r_stag[i]) * kappah[i]   * rhup * CpSi * superad[i]
 		+ (r_stag[i-1]*r_stag[i-1])  * kappah[i-1] * rhdn * CpSi * superad[i-1];
-
+	    
 	    RHS[i] *= (dt/idiv/ (V*rhup*Cp) );
+
+	    /* dcw/dt - water evollution */
+	    RHS_c[i] = + (r_stag[i]*r_stag[i]) * kappah[i]   * rhup * (c_w[i+1] - c_w[i])/dr
+		-    (r_stag[i-1]*r_stag[i-1]) * kappah[i-1] * rhdn * (c_w[i] - c_w[i-1])/dr;
+	    
+	    RHS_c[i] *= (dt/idiv/ (V*rhup*Cp) );
 
 	    /* check code to: is 4/3*pi*(rup3 - rdown3) = 4*pi*r*r*dr valid? --> Yes! */
 	    // if (j==0){ cout << " V " << i << "\t" << V << "\t d2dr " << r*r*dr << endl; }
@@ -469,10 +502,15 @@ double magma_ocean::solid_convection(double dt){
 	
 	RHS[0]  = -(r_stag[0]*r_stag[0]) * kappah[0] * CpSi * superad[0];
 	RHS[0] *= (dt/idiv/(dr * rbase*rbase * magma[0].getCp() ));
+
+	RHS_c[0]  = +(r_stag[0]*r_stag[0]) * kappah[0] * CpSi * (c_w[1] - c_w[0])/dr;
+	RHS_c[0] *= (dt/idiv/(dr * rbase*rbase * magma[0].getCp() ));
+	
 	
 	/* check for numerical oscillation */
 	tensor1d<double> Tnew = T+RHS, Tlow = T, Thigh = T;
-	if (j==(idiv-1) or j==0){ cout << 0 << " -- " << kappah[0] <<  "\t" << RHS[0] << "\t" << T[0] << "\t -> \t" << Tnew[0] << "\t" << superad[0] << "\t" << dTdr_ad[0]*dr << "\t" << dTdr[0]*dr << "\t" << magma[0].getCp() << endl;  }
+	tensor1d<double> cnew = c_w + RHS_c;
+	if (j==(idiv-1) or j==0){ cout << 0 << " -- " << kappah[0] <<  "\t" << RHS[0] << "\t" << T[0] << "\t -> \t" << Tnew[0] << "\t" << mu[0] << "\t" << dTdr_ad[0]*dr << "\t" << dTdr[0]*dr << "\t" << magma[0].getCp() << endl;  }
 	for (int i=1; i<=isep; i++){
 	    Tlow[i]  = T[i+1] + dTdr_ad[i]   * dr;
 	    Thigh[i] = T[i-1] - dTdr_ad[i-1] * dr;
@@ -486,20 +524,13 @@ double magma_ocean::solid_convection(double dt){
 	    if (j==(idiv-1) or j==0){ cout << i << " -- " << kappah[i] <<  "\t" << RHS[i]*idiv << "\t" << Told[i] << "\t - > \t" << Tnew[i] << "\t" << mu[i] << "\t" << (dTdr[i] - dTdr_ad[i])*dr << "\t" << dTdr_ad[i]*dr << endl; }
 	}
 	if (j==(idiv-1) or j==0){ cout << isep+1 << " -- upper " <<  "\t" << 0 << "\t" << Told[isep+1] << "\t -> \t" << Tnew[isep+1] << endl << endl; }
-		
+	
 	Frb += (4*pi*r_stag[isep]*r_stag[isep]) * kappah[isep] * magma[isep].getrho() * CpSi * superad[isep] / idiv;
 
-	if (T[8] < T[9]){
-	    for (int i=0; i<=20; i++){
-		cout << i << " -- " << kappah[i] <<  "\t" << RHS[i]*idiv << "\t" << T[i] << "\t - > \t" << Tnew[i] << "\t" << mu[i] << "\t" << (dTdr[i]-dTdr_ad[i])*dr << "\t" << CpSi + dH*magma[i].getdphidT() << endl;
-	    }
-	    cout << endl;
-
-	    if (Tnew[0] < 0 or Tnew[3] < 5085) exit(2);
-	}
-		
-	/* update temperature */
-	T = Tnew;
+	
+	/* update temperature & water concentration */
+	T   = Tnew;
+	c_w = cnew;
 
 
     }
@@ -524,7 +555,7 @@ double magma_ocean::solid_convection(double dt){
     cout << "heat loss from mush: " << (Ebef - Eaft)/dt << "\t" << Frb << "\t Cp = " << Cpm << "\t" << Eaft << " " << isep << endl;
     Frb = (Ebef - Eaft)/dt;
 
-
+    
     /* 
        heat flux leaving the rheologically-solid layer
        when calculated very crudely
@@ -538,6 +569,50 @@ double magma_ocean::solid_convection(double dt){
     for (int i=0; i<=isep; i++){ magma[i].setT(T[i]); }
     
     return Frb;
+}
+
+/* calc drho & vperc
+   -- density difference & Darcy flux */
+void magma_ocean::percolation_velocity(double D){
+    int                 m_comp = magma[0].get_meltC().size();
+    tensor1d<double> mass_spec = magma[0].get_masvec();
+
+    double r_rigid = magma[isep].getr();
+    double dr= magma[1].getr() - magma[0].getr();
+    
+    for (int i=0; i<=isep; i++){
+	double phih = magma[i].melt_fraction();
+	if (phih==0 or phih==1){ v_perc[i] = 0; continue; }
+
+	/* calculate solid and melt density */
+	double           Ph = magma[i].getP(),  Th = magma[i].getT();
+	tensor1d<double> tot= magma[i].get_totalC();
+	
+	/* separate solid and melt components */
+	tensor1d<double> sol_only(0.0, m_comp-3), liq_only(0.0, 3);
+	for (int j=0; j<(int)sol_only.size(); j++){ sol_only[j] = tot[j]; }
+	for (int j=0; j<(int)liq_only.size(); j++){ liq_only[j] = tot[j+4];}
+	
+	/* equilibrium composition (Gibbs free energy minimization) */
+	string file_sol = "spec_sol_only.txt";
+	string file_liq = "spec_liq_only.txt";
+	
+	gcell  gsol(0.0, Th, Ph, 0.0, sol_only, file_sol);
+	gcell  gliq(0.0, Th, Ph, 0.0, sol_only, file_liq);
+	gsol.Gibbsmin_CG();
+	gliq.Gibbsmin_CG();
+	
+	/* extract densiy information */
+	double rhos = gsol.getrho();   magma[i].setrhos(rhos);
+	double rhol = gliq.getrho();   magma[i].setrhol(rhol);
+	double drho = rhol - rhos;
+
+	/* calc Darcy flux */
+	double k = (D*D)/300 * phih*phih;
+	v_perc[i] = k/etal0 * drho*g;
+	
+	//  v_perc[i] = q/phih;
+    }
 }
 
 /* compaction */
@@ -634,7 +709,7 @@ void magma_ocean::compact(double dt){
     /* convert M_w to concentration (c_w) */
     cout << "water transport: " << endl;
     for (int i=0; i<=isep; i++){
-	cout << i << "\t" << c_w[i] << " -> \t" << M_w[i]/M_layer[i] << "\t" << v_perc[i]*(dt/div)/dr << endl;
+	// cout << i << "\t" << c_w[i] << " -> \t" << M_w[i]/M_layer[i] << "\t" << v_perc[i]*(dt/div)/dr << endl;
 	c_w[i] = M_w[i]/M_layer[i];
     }
     
@@ -755,6 +830,7 @@ void magma_ocean::compact(double dt){
     /* homogenize the system */
     find_rigid_boundary();
     if (anyupward or 1){ homogenize(); }
+    if (magma[n-5].melt_fraction() < mfcrit){ therm_structure_liq(magma[n-1].getT()); }
     
     return;
 
@@ -988,6 +1064,17 @@ void magma_ocean::output(string file_out){
     
     fout.close();
     cout << "output done. " << endl;
+
+    // check results
+    int               m_comp = (int)magma[0].get_meltC().size();
+    tensor1d<double>  tot_comp(0.0, m_comp);
+
+    for (int i=0; i<n; i++){
+	tot_comp += magma[i].get_totalC();
+    }
+    for (int j=0; j<m_comp;j++){ cout << tot_comp[j] << "\t"; }
+    cout << endl;
+    
 }
 
 
@@ -1147,6 +1234,177 @@ void magma_ocean::therm_structure_liq(double Tpotl){
 	cout << i << "\t" << T << "\t" << mf << endl;
         // cout << "P = " << setw(7) << magma[i].getP()/1e9 << " -phi: " << mf << endl;
     }
+}
+ 
+void magma_ocean::set_adiabat(double Tpotl){
+    /* from the mantle potential tempeature, 
+       calculate the adiabatic temperature structure above r_rigid */
+
+    int inew = isep;   // new isep for Tpotl
+    
+    /* magma ocean region follows adiabatic profile... */
+    double T = Tpotl, dT = 0.0, mf_up = 0., mf;
+    for (int i=n-1; i>=0; i--){
+	
+	/* set T calced from adiabat gradient */
+	double Tnew = T+dT;
+        magma[i].setT(Tnew);        
+        magma[i].Gibbsmin_CG();
+	mf = magma[i].melt_fraction();
+	
+	/* when the adiabat crosses liquidus, use a finer grid */
+	// cout << i << "\t" << mf << "\t" << mf_up << endl;
+        if (mf_up==1.0 and mf<0.97 and i<(n-1)){
+	    double           dP    = magma[i+1].getdP();
+	    double           P     = magma[i+1].getP();
+	    tensor1d<double> nhere = magma[i+1].get_totalC();
+
+	    /*
+	    double T1 = T + magma[i+1].adiabat()*(dP*0.5);
+	    gcell  g1(0.0, T1, P+dP*.5, 0.0, nhere, "./molecule_simple.txt");
+	    g1.Gibbsmin_CG();
+	    double mf1 = g1.melt_fraction();
+	    
+	    double T2 = T1 + g1.adiabat()*(dP*0.5);
+	    magma[i].setT(T2);
+	    magma[i].Gibbsmin_CG();
+	    double mf2 = magma[i].melt_fraction();
+	    
+	    cout << T << " K \t" <<  P/1e9 << " GPa \t" << mf_up << endl;
+	    cout << T1 << " K \t" << (P+dP*.5)/1e9 << " GPa \t" << mf1 << endl;
+	    cout << T2 << " K \t" << magma[i].getP()/1e9 << " GPa \t" << mf2 << endl;
+	    cout << Tnew << " K \t" << magma[i].getP()/1e9 << " GPa \t" << mf << endl;
+	    */
+	    
+	    // update temperature
+	    int count = 0;
+	    while (mf_up < mf or mf == 1.0 or count==0){
+		int div = (count+1)*2;
+		
+		double Ti = T, ad = magma[i+1].adiabat();
+		for (int j=0; j<(div-1); j++){
+		    Ti += ad*(dP/div);
+
+		    gcell  gi(0.0, Ti, P+dP*(j+2)/div, 0.0, nhere, "./molecule_simple.txt");
+		    gi.Gibbsmin_CG();
+		    double mfi = gi.melt_fraction();
+		    cout << Ti << " K \t" << (P+dP*(j+1)/div)/1e9 << " GPa \t" << mfi << endl;
+		    
+		    ad = gi.adiabat();
+		}
+		Ti += ad*(dP/div);
+		cout << Ti << " K \t" << (P+dP)/1e9 << " GPa" << endl;
+		
+		count++;
+		if (count > 3){
+		    Ti = T + magma[i+1].adiabat()*dP;
+		    magma[i].setT(Ti);
+		    magma[i].Gibbsmin_CG();
+		    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;
+		    mf = magma[i].melt_fraction();
+		    break;
+		}
+		
+		cout << "finee grid: " << Ti << " <- " << Tnew << endl;
+		magma[i].setT(Ti);
+		magma[i].Gibbsmin_CG();
+		cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;
+		mf = magma[i].melt_fraction();
+
+		cout << "done, step: " << count << endl;
+	    }
+	    
+	    // update T & melt fraction
+	    Tnew = magma[i].getT();
+	    
+	}else if (mf_up < mf and i<(n-1)){// (mf_up<1.0 and mf==1.0 and i<(n-1)){
+	    double dP = magma[i+1].getdP();
+	    double ad = (dT/dP + magma[i].adiabat()) * .5;
+	    
+	    Tnew = T + ad*dP;
+	    magma[i].setT(Tnew);
+	    magma[i].Gibbsmin_CG();
+	    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;	    
+	    mf = magma[i].melt_fraction();
+	    
+	    if (mf==1.0 or mf > mf_up){
+		double Tback = Tnew - magma[i].adiabat()*dP;
+
+		if (Tback > T){
+		    Tnew -= (Tback - T);
+		    
+		    magma[i].setT(Tnew);
+		    magma[i].Gibbsmin_CG();
+		    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << "\t dT= " << (Tback - T) << endl;
+		    mf = magma[i].melt_fraction();
+		}
+
+		if (mf > mf_up){
+		    Tnew = calc_Trheo(i, magma[i].getP(), mf_up);
+		    magma[i].setT(Tnew);
+		    magma[i].Gibbsmin_CG();
+		    
+		    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << "\t force " << endl;
+		    mf = magma[i].melt_fraction();
+		}
+
+		// cout << (Tnew-T)/dP << " -- " << magma[i].adiabat() << endl;
+
+		/*
+		cout << ad << " -> " << magma[i].adiabat();
+		ad = (ad + magma[i].adiabat()) *.5;
+		
+		Tnew = T + ad*dP;
+		magma[i].setT(Tnew);
+		magma[i].Gibbsmin_CG();
+		cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;	    
+		mf = magma[i].melt_fraction();
+		*/
+	    }
+	    
+	}
+	
+	
+        /* dT for the next grid */
+	double dP = magma[i].getdP();
+	T     = Tnew;                     /* update T           */
+	mf_up = mf;                       /* save melt fraction */
+        dT    = magma[i].adiabat()*dP;    /* adiabat            */
+	mf    = magma[i].melt_fraction();	
+	
+        /* b/c dT is a critical part of this model
+           and yet is based on a very unstable calculation, 
+           the results are double checked: */
+        double mf1  = 0.0;
+        double plus = 0.;
+        if (i != (n-1)){ mf1  = magma[i+1].melt_fraction(); }
+	
+	while ((i<30 and (mf1-mf) > 0.025) or (dT<2 or dT>150) ){
+	    plus++;
+	    dT= magma[i].recalc_adiabat(plus)*dP;
+	    cout<<"rev: dT = "<<dT<<endl;
+	    // dT =7.5;
+	    break;
+	}
+
+	if (i%1==0){ cout << i << "\t + " << T << "\t" << mf << endl; }
+        // cout << "P = " << setw(7) << magma[i].getP()/1e9 << " -phi: " << mf << endl;
 
 
+	// set rheological boundary
+	if (mf < mfcrit or i<isep){ inew = i; break;
+	    cout << "new isep: " << inew << "\t" << isep << endl;
+	}
+    }
+    return;
+    /* transition into mushy layer below i<isep */
+    for (int i=isep; i<(inew+1); i++){
+	double Tnew  = calc_Trheo(i, magma[i].getP(), mfcrit);
+	magma[i].setT(Tnew);
+	magma[i].Gibbsmin_CG();
+    }
+    
+    /* reset isep */
+    isep = inew;
+    
 }
