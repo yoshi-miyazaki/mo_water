@@ -120,9 +120,10 @@ magma_ocean::magma_ocean(const int& n0, const double& rmin, const double& rmax,
     
     /* calc initial temperature profile */
     // set_rigid_boundary(Tpotl);
-    set_adiabat(Tpotl);
-    therm_structure(Tpotl);  /* solve for the melt fraction
-				under initial temperature profile */
+    // set_adiabat(Tpotl);
+    int P_in = (int)((Tpotl - 1500)/10);
+    set_adiabat_up(P_in);
+    // therm_structure(Tpotl);  /* solve for the melt fraction under initial temperature profile */
     
     cout << "object magma_ocean, constrcuted (mo_system.cpp) " << endl;
 }
@@ -343,7 +344,10 @@ double magma_ocean::calc_Trheo(int i, double P, double mf_target){
 	
 	if (mfA > mf_target){ T1 = TA;  mf1 = mfA; }
 	else                { T0 = TA;  mf0 = mfA; }
+
+	cout << T0 << "\t" << T1 << "\t" << mf0 << "\t" << mf1 << endl;
     }
+
     
     return (T0 + T1)*.5;
 }
@@ -1252,151 +1256,14 @@ void magma_ocean::set_adiabat(double Tpotl){
         magma[i].Gibbsmin_CG();
 	mf = magma[i].melt_fraction();
 	
-	/* when the adiabat crosses liquidus, use a finer grid */
-	// cout << i << "\t" << mf << "\t" << mf_up << endl;
-        if (mf_up==1.0 and mf<0.97 and i<(n-1)){
-	    double           dP    = magma[i+1].getdP();
-	    double           P     = magma[i+1].getP();
-	    tensor1d<double> nhere = magma[i+1].get_totalC();
-
-	    /*
-	    double T1 = T + magma[i+1].adiabat()*(dP*0.5);
-	    gcell  g1(0.0, T1, P+dP*.5, 0.0, nhere, "./molecule_simple.txt");
-	    g1.Gibbsmin_CG();
-	    double mf1 = g1.melt_fraction();
-	    
-	    double T2 = T1 + g1.adiabat()*(dP*0.5);
-	    magma[i].setT(T2);
-	    magma[i].Gibbsmin_CG();
-	    double mf2 = magma[i].melt_fraction();
-	    
-	    cout << T << " K \t" <<  P/1e9 << " GPa \t" << mf_up << endl;
-	    cout << T1 << " K \t" << (P+dP*.5)/1e9 << " GPa \t" << mf1 << endl;
-	    cout << T2 << " K \t" << magma[i].getP()/1e9 << " GPa \t" << mf2 << endl;
-	    cout << Tnew << " K \t" << magma[i].getP()/1e9 << " GPa \t" << mf << endl;
-	    */
-	    
-	    // update temperature
-	    int count = 0;
-	    while (mf_up < mf or mf == 1.0 or count==0){
-		int div = (count+1)*2;
-		
-		double Ti = T, ad = magma[i+1].adiabat();
-		for (int j=0; j<(div-1); j++){
-		    Ti += ad*(dP/div);
-
-		    gcell  gi(0.0, Ti, P+dP*(j+2)/div, 0.0, nhere, "./molecule_simple.txt");
-		    gi.Gibbsmin_CG();
-		    double mfi = gi.melt_fraction();
-		    cout << Ti << " K \t" << (P+dP*(j+1)/div)/1e9 << " GPa \t" << mfi << endl;
-		    
-		    ad = gi.adiabat();
-		}
-		Ti += ad*(dP/div);
-		cout << Ti << " K \t" << (P+dP)/1e9 << " GPa" << endl;
-		
-		count++;
-		if (count > 3){
-		    Ti = T + magma[i+1].adiabat()*dP;
-		    magma[i].setT(Ti);
-		    magma[i].Gibbsmin_CG();
-		    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;
-		    mf = magma[i].melt_fraction();
-		    break;
-		}
-		
-		cout << "finee grid: " << Ti << " <- " << Tnew << endl;
-		magma[i].setT(Ti);
-		magma[i].Gibbsmin_CG();
-		cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;
-		mf = magma[i].melt_fraction();
-
-		cout << "done, step: " << count << endl;
-	    }
-	    
-	    // update T & melt fraction
-	    Tnew = magma[i].getT();
-	    
-	}else if (mf_up < mf and i<(n-1)){// (mf_up<1.0 and mf==1.0 and i<(n-1)){
-	    double dP = magma[i+1].getdP();
-	    double ad = (dT/dP + magma[i].adiabat()) * .5;
-	    
-	    Tnew = T + ad*dP;
-	    magma[i].setT(Tnew);
-	    magma[i].Gibbsmin_CG();
-	    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;	    
-	    mf = magma[i].melt_fraction();
-	    
-	    if (mf==1.0 or mf > mf_up){
-		double Tback = Tnew - magma[i].adiabat()*dP;
-
-		if (Tback > T){
-		    Tnew -= (Tback - T);
-		    
-		    magma[i].setT(Tnew);
-		    magma[i].Gibbsmin_CG();
-		    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << "\t dT= " << (Tback - T) << endl;
-		    mf = magma[i].melt_fraction();
-		}
-
-		if (mf > mf_up){
-		    Tnew = calc_Trheo(i, magma[i].getP(), mf_up);
-		    magma[i].setT(Tnew);
-		    magma[i].Gibbsmin_CG();
-		    
-		    cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << "\t force " << endl;
-		    mf = magma[i].melt_fraction();
-		}
-
-		// cout << (Tnew-T)/dP << " -- " << magma[i].adiabat() << endl;
-
-		/*
-		cout << ad << " -> " << magma[i].adiabat();
-		ad = (ad + magma[i].adiabat()) *.5;
-		
-		Tnew = T + ad*dP;
-		magma[i].setT(Tnew);
-		magma[i].Gibbsmin_CG();
-		cout << magma[i].melt_fraction() << " <- " << mf << " v.s. " << mf_up << endl;	    
-		mf = magma[i].melt_fraction();
-		*/
-	    }
-	    
-	}
-	
-	
         /* dT for the next grid */
 	double dP = magma[i].getdP();
 	T     = Tnew;                     /* update T           */
 	mf_up = mf;                       /* save melt fraction */
         dT    = magma[i].adiabat()*dP;    /* adiabat            */
 	mf    = magma[i].melt_fraction();	
-	
-        /* b/c dT is a critical part of this model
-           and yet is based on a very unstable calculation, 
-           the results are double checked: */
-        double mf1  = 0.0;
-        double plus = 0.;
-        if (i != (n-1)){ mf1  = magma[i+1].melt_fraction(); }
-	
-	while ((i<30 and (mf1-mf) > 0.025) or (dT<2 or dT>150) ){
-	    plus++;
-	    dT= magma[i].recalc_adiabat(plus)*dP;
-	    cout<<"rev: dT = "<<dT<<endl;
-	    // dT =7.5;
-	    break;
-	}
-
-	if (i%1==0){ cout << i << "\t + " << T << "\t" << mf << endl; }
-        // cout << "P = " << setw(7) << magma[i].getP()/1e9 << " -phi: " << mf << endl;
-
-
-	// set rheological boundary
-	if (mf < mfcrit or i<isep){ inew = i; break;
-	    cout << "new isep: " << inew << "\t" << isep << endl;
-	}
     }
-    return;
+    
     /* transition into mushy layer below i<isep */
     for (int i=isep; i<(inew+1); i++){
 	double Tnew  = calc_Trheo(i, magma[i].getP(), mfcrit);
@@ -1407,4 +1274,68 @@ void magma_ocean::set_adiabat(double Tpotl){
     /* reset isep */
     isep = inew;
     
+}
+
+void magma_ocean::set_adiabat_up(int i_in){
+    cout << " * " << i_in << endl;
+    for (int i=0; i<100; i++){
+	double T = 4010 + (double)i*0.05;
+	magma[i_in].setT(T);
+	magma[i_in].Gibbsmin_CG();
+	
+	cout << T << "\t" << magma[i_in].melt_fraction() << "\t" << magma[i_in].getalpha() << "\t" << magma[i_in].getCp() << endl;
+    }
+
+    return;
+
+    /* from the mantle potential tempeature, 
+       calculate the adiabatic temperature structure above r_rigid */
+    
+    /* magma ocean region follows adiabatic profile... */
+    double T  = calc_Trheo(i_in, magma[i_in].getP(), mfcrit);
+    double dT = 0.0, mf_dn = 0., mf;
+    
+    for (int i=i_in; i<n; i++){
+	
+	/* set T calced from adiabat gradient */
+	double Tnew = T-dT;
+        magma[i].setT(Tnew);        
+        magma[i].Gibbsmin_CG();
+	mf = magma[i].melt_fraction();
+
+	// cout << mf - mf_up << "\t" << magma[i].getP() << endl;
+	int c = 0;
+	while ((mf - mf_dn < 0.01 and magma[i].getP() < 40e9 and mf_dn < 0.99) or mf < mf_dn){
+	    dT = magma[i-2-c].adiabat() * magma[i-1-c].getdP();
+	    cout << Tnew << " --> " << T - dT << "\t" << mf << " <? " << mf_dn << "\t" << magma[i-1-c].getalpha() << "\t" << magma[i-1-c].getCp() << endl;
+	    
+	    Tnew = T - dT;
+	    magma[i].setT(Tnew);        
+	    magma[i].Gibbsmin_CG();
+	    mf = magma[i].melt_fraction();
+	    
+	    c++;
+	}
+	
+	if (i%1==0){ cout << i << "\t + " << Tnew << "\t" << mf << endl; }
+        // cout << "P = " << setw(7) << magma[i].getP()/1e9 << " -phi: " << mf << endl;
+
+
+	// save info
+	T     = Tnew;
+	mf_dn = mf;
+	dT    = magma[i].adiabat()*magma[i].getdP();
+
+    }
+
+    isep = 0;
+    return;
+    
+    /* transition into mushy layer below i<isep */
+    for (int i=isep; i<n; i++){
+	double Tnew  = calc_Trheo(i, magma[i].getP(), mfcrit);
+	magma[i].setT(Tnew);
+	magma[i].Gibbsmin_CG();
+    }
+        
 }
