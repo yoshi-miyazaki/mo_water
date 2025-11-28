@@ -73,7 +73,6 @@ void  gcell::set_list(string _s){
     massm = _mb.get_massBalance();
 }
 double gcell::melt_fraction(){
-    /* re-run Gibbs free energy min*/
     /* calc volume fraction of melt
        ... applicable ONLY for the MgO-FeO-SiO2 ternary system */
     MoleculeData_G   slist(list_txt, T, P);
@@ -88,10 +87,16 @@ double gcell::melt_fraction(){
         if (phase[j] == 1){ n_melt[j]  = ntotl[j];}
         else              { n_solid[j] = ntotl[j];}
     }
+
+    double solid_mass = n_solid* mass_spec;
+    double melt_mass  = n_melt * mass_spec;
     
-    tensor1d<double> e_mel = massm*n_melt, e_sol = massm*n_solid;
-    double v_mel =(e_mel[0]*11.3 + e_mel[1]*22.67 + e_mel[2]*12.5)*1.03;
-    double v_sol = e_sol[0]*11.3 + e_sol[1]*22.67 + e_sol[2]*12.5;
+    if      (melt_mass == 0){ return 0.; }
+    else if(solid_mass == 0){ return 1.; }
+    
+    double v_mel = melt_mass / rhol;
+    double v_sol = solid_mass/ rhos;
+    // tensor1d<double> e_mel = massm*n_melt, e_sol = massm*n_solid;
     //cout << "mfrac: " << v_mel << " " << v_sol << " " << e_mel[0] << " " << e_mel[1];
     //cout << " " << e_mel[2] << "/" << e_sol[0] << " " << e_sol[1] << " " << e_sol[2] << endl;
     
@@ -112,15 +117,36 @@ void gcell::Gibbsmin_CG(){
     /* eliminate negligible mole amounts */
     tensor1d<double>  n_init = n_melt + n_solid;
     adjust_zero(n_init);
+        
+    /* perturb to calc alpha, rho, and Cp */
+    double eT = -1,  eP = 1e8;
+    MoleculeData_G    slistP(list_txt, T, P+eP);
+    gibbsminCG        resP(slistP, n_init);         double GP = resP.getGbest()*(R*T);
+    tensor1d<double>  nbest = resP.getnbest();
+    tensor1d<double>  nbestP = resP.getnbest();
+    
+    MoleculeData_G    slistT(list_txt, T+eT, P);
+    gibbsminCG        resT(slistT, nbest);          double GT = resT.getGbest()*(R*(T+eT));
+    tensor1d<double>  nbestT = resT.getnbest();
+    
+    MoleculeData_G    slistTP(list_txt, T+eT, P+eP);
+    gibbsminCG        resTP(slistTP, nbest);        double GTP = resTP.getGbest()*(R*(T+eT));
+    
+    MoleculeData_G    slistTT(list_txt, T+2*eT, P);
+    gibbsminCG        resTT(slistTT, nbest);        double GTT = resTT.getGbest()*(R*(T+2*eT));
+    tensor1d<double>  nbestTT = resTT.getnbest();
+    nbest = resTT.getnbest();
     
     /* calculate equilibrium composition in the given T&P composition */
     MoleculeData_G    slist(list_txt, T, P);
-    gibbsminCG        res(slist, n_init);
+    gibbsminCG        res(slist, nbest);
     double            G0 = res.getGbest()*(R*T);
     //cout << "C: "<<n_melt[7]<<"  "<<n_melt[8]<<"  "<<n_melt[9]<<endl;
 
+    // tensor1d<double> nbest
+    
     /* store result */
-    tensor1d<double> nbest = res.getnbest();
+    nbest = res.getnbest();
     tensor1d<int>    phase = res.getphase();
     int m_comp = nbest.size();
     if (m_comp != n_melt.size()){
@@ -135,21 +161,8 @@ void gcell::Gibbsmin_CG(){
         if (phase[j] == 1){ n_melt[j]  = nbest[j];}
         else              { n_solid[j] = nbest[j];}
     }
-    //cout << "D: "<< n_melt[7]<<"  "<<n_melt[8]<<"  "<<n_melt[9]<<endl;
-    
-    /* perturb to calc alpha, rho, and Cp */
-    double eT = 20,  eP = 1e8;
-    MoleculeData_G    slistP(list_txt, T, P+eP);
-    gibbsminCG        resP(slistP, nbest);          double GP = resP.getGbest()*(R*T);
-    
-    MoleculeData_G    slistT(list_txt, T+eT, P);
-    gibbsminCG        resT(slistT, nbest);          double GT = resT.getGbest()*(R*(T+eT));
-    
-    MoleculeData_G    slistTP(list_txt, T+eT, P+eP);
-    gibbsminCG        resTP(slistTP, nbest);        double GTP = resTP.getGbest()*(R*(T+eT));
-    
-    MoleculeData_G    slistTT(list_txt, T+2*eT, P);
-    gibbsminCG        resTT(slistTT, nbest);        double GTT = resTT.getGbest()*(R*(T+2*eT));
+
+    // for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << nbestP[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
     
     double  V0 =  (GP-G0)/eP,  VT =  (GTP-GT)/eP,  umass = n_init*mass_spec;
     double  S0 = -(GT-G0)/eT,  ST = -(GTT-GT)/eT;
@@ -157,6 +170,8 @@ void gcell::Gibbsmin_CG(){
     
     double mfT = resT.melt_vfrac(), mf0 = res.melt_vfrac();
     dphidT = (mfT - mf0)/eT;
+
+    if (rhos==0){ rhos = rho; rhol = rho; }
     
     // cout << T << "\t" << P/1e9 << "\t" << melt_fraction() << "\t" << alpha << "\t" << Cp << "\t" << rho << "\t ->" << (umass/VT) << endl;
     
@@ -172,22 +187,22 @@ void gcell::Gibbsmin_CG(){
         double r1 = (0.1+(double)rand()/RAND_MAX*2);
         Cp = calc_Cp(eT*r1, nbest);
         }*/
-    //cout << "al = " << alpha << "\t, rho: " << rho << "\t, Cp: " << Cp << endl;
+    // cout << "al = " << alpha << "\t, rho: " << rho << "\t, Cp: " << Cp << endl;
 }
 double gcell::adiabat(){
     /* return adiabat gradient (al*T)/(rho*Cp) */
-    if (alpha < 0 or alpha > 2e-4 or Cp < 0){
-        double dT = recalc_adiabat(1.0);
+    if (alpha < 0 or alpha > 6e-3 or Cp < 0){
+        double dT = recalc_adiabat(1.);
     }
     
     return (alpha*T)/(rho*Cp);
 }
 double gcell::recalc_adiabat(double plus){
-    double pert  = plus*10*((double)rand()/RAND_MAX*2 - 1.0);
+    double pert  = plus*2*((double)rand()/RAND_MAX*2 - 1.0);
     double pertP = plus*((double)rand()/RAND_MAX*2 - 1.0)*1e8;
     double eT = 0.1 + 0.1*(double)rand()/RAND_MAX,  eP = 1e4 + 1e5*(double)rand()/RAND_MAX;
     tensor1d<double> n_init = n_melt + n_solid;
-    cout << "eT = " << eT<< " @" << T+pert << "K, P=" << (P+pertP)/1e9 << endl;
+    // cout << "eT = " << eT<< " @" << T+pert << "K, P=" << (P+pertP)/1e9 << endl;
     
     MoleculeData_G    slist(list_txt, T+pert, P+pertP);
     gibbsminCG        res(slist, n_init);
@@ -224,12 +239,14 @@ double gcell::recalc_adiabat(double plus){
 
     double mfT = resT.melt_vfrac(), mf0 = res.melt_vfrac();
     dphidT = (mfT - mf0)/eT;
+
+    // cout << "\t S0: " << S0 << "\t ST: " << ST << endl;
+    cout << "++  alpha = " << alpha << " , Cp = " << Cp << " ,rho = " << rho << endl;
     
-    cout << "\t S0: " << S0 << "\t ST: " << ST << endl;
-    cout << "++: " << plus << " , alpha = " << alpha << " , Cp = " << Cp << " ,rho = " << rho << endl;
-    
+    /*
     cout << "grid com: " << endl;
     for (int j=0; j<(int)nbest.size(); j++){ cout << nbest[j]<<"\t"<<nP[j]<<"\t"<<nT[j]<<"\t"<<nTP[j]<<"\t"<<nTT[j]<<endl; }
+    */
     
     if (alpha < 0 or Cp < 0){ plus++; return recalc_adiabat(plus); }
     else  { cout << "res:" << (alpha*T)/(rho*Cp) << endl; return (alpha*T)/(rho*Cp); }
