@@ -113,40 +113,69 @@ void gcell::adjust_zero(tensor1d<double>& n_in){
 	if (n_in[j] < nmax*DBL_MIN ){ n_in[j] = 0.; }
     }
 }
+void gcell::Gibbsmin_CG_simple(){
+    /* eliminate negligible mole amounts */
+    tensor1d<double>  n_init = n_melt + n_solid;
+    adjust_zero(n_init);
+    
+    /* calculate equilibrium composition in the given T&P composition */
+    MoleculeData_G    slist(list_txt, T, P);
+    gibbsminCG        res(slist, n_init);
+    double            G0 = res.getGbest()*(R*T);
+    
+    /* store result */
+    tensor1d<double> nbest = res.getnbest();
+    tensor1d<int>    phase = res.getphase();
+    int m_comp = nbest.size();
+    if (m_comp != n_melt.size()){
+        cout << "ERROR: no. of species not expected! " << m_comp;
+        cout << " but, " << n_melt.size() << endl;
+        for (int j=0; j<m_comp; j++){
+            cout << slist[j].getMoleculeName()<<"\t"<<n_melt[j]<<" -> "<<nbest[j]<<endl;
+        }
+    }
+    n_melt = 0; n_solid = 0;  /* reset composition */
+    for (int j=0; j<m_comp; j++){
+        if (phase[j] == 1){ n_melt[j]  = nbest[j];}
+        else              { n_solid[j] = nbest[j];}
+    }    
+}
 void gcell::Gibbsmin_CG(){
     /* eliminate negligible mole amounts */
     tensor1d<double>  n_init = n_melt + n_solid;
     adjust_zero(n_init);
-        
-    /* perturb to calc alpha, rho, and Cp */
-    double eT = -1,  eP = 1e8;
-    MoleculeData_G    slistP(list_txt, T, P+eP);
-    gibbsminCG        resP(slistP, n_init);         double GP = resP.getGbest()*(R*T);
-    tensor1d<double>  nbest = resP.getnbest();
-    tensor1d<double>  nbestP = resP.getnbest();
     
-    MoleculeData_G    slistT(list_txt, T+eT, P);
-    gibbsminCG        resT(slistT, nbest);          double GT = resT.getGbest()*(R*(T+eT));
-    tensor1d<double>  nbestT = resT.getnbest();
-    
-    MoleculeData_G    slistTP(list_txt, T+eT, P+eP);
-    gibbsminCG        resTP(slistTP, nbest);        double GTP = resTP.getGbest()*(R*(T+eT));
-    
-    MoleculeData_G    slistTT(list_txt, T+2*eT, P);
-    gibbsminCG        resTT(slistTT, nbest);        double GTT = resTT.getGbest()*(R*(T+2*eT));
-    tensor1d<double>  nbestTT = resTT.getnbest();
-    nbest = resTT.getnbest();
-    
-    /* calculate equilibrium composition in the given T&P composition */
+    /* calc equilibrium compositions */
     MoleculeData_G    slist(list_txt, T, P);
-    gibbsminCG        res(slist, nbest);
-    double            G0 = res.getGbest()*(R*T);
-    //cout << "C: "<<n_melt[7]<<"  "<<n_melt[8]<<"  "<<n_melt[9]<<endl;
-
-    // tensor1d<double> nbest
+    gibbsminCG        res(slist, n_init);
+    double            G0    = res.getGbest()*(R*T);
+    tensor1d<double>  nbest = res.getnbest();
+    
+    /* try multiple rounds of calculation to ensure minimum, if necessary
+       exist == n_init.size() means all species are present, so not much room for error */
+    size_t exist = 0;
+    for (size_t j=0; j<n_init.size(); j++){
+	if (nbest[j]>0){ exist++; }
+    }
+    if (exist != n_init.size()){
+    
+	/* perturb to lower T & higher P to ensure  */
+	double eT = -10,  eP = 1e8;
+	MoleculeData_G    slist_low(list_txt, T+eT, P+eP);
+	gibbsminCG        res_low(slist_low, n_init);
+	tensor1d<double>  nbest_low = res_low.getnbest();
+    
+	/* re-run calculation */
+	gibbsminCG        res1(slist, nbest_low);
+	double            G1 = res1.getGbest()*(R*T);
+	// cout << "G comp: " << G0 << "\t" << G1 << "\t G0-G1 = " << G0-G1 << endl;
+	
+	/* pick the better one */
+	if (G1 < G0){    nbest = res1.getnbest();  G0 = G1; }
+	
+    }
     
     /* store result */
-    nbest = res.getnbest();
     tensor1d<int>    phase = res.getphase();
     int m_comp = nbest.size();
     if (m_comp != n_melt.size()){
@@ -161,12 +190,25 @@ void gcell::Gibbsmin_CG(){
         if (phase[j] == 1){ n_melt[j]  = nbest[j];}
         else              { n_solid[j] = nbest[j];}
     }
-
-    // for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << nbestP[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
     
-    double  V0 =  (GP-G0)/eP,  VT =  (GTP-GT)/eP,  umass = n_init*mass_spec;
-    double  S0 = -(GT-G0)/eT,  ST = -(GTT-GT)/eT;
-    alpha = (VT-V0)/(eT*(V0+VT)/2.0);   rho = umass/V0;   Cp = T*(ST-S0)/(eT*umass);
+    /* perturb to calc alpha, rho, and Cp */
+    double eT = -1;
+    MoleculeData_G    slistT(list_txt, T+eT, P);
+    gibbsminCG        resT(slistT, nbest);         double GT = resT.getGbest()*(R*(T+eT));
+    tensor1d<double>  nbestT = resT.getnbest();
+
+    
+    MoleculeData_G    slistTT(list_txt, T+2*eT, P);
+    gibbsminCG        resTT(slistTT, nbestT);       double GTT = resTT.getGbest()*(R*(T+2*eT));
+    tensor1d<double>  nbestTT = resTT.getnbest();
+    
+    
+    // for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
+    
+    double  V0 =  calc_volume(T,    P, nbest);
+    double  VT =  calc_volume(T+eT, P, nbestT);
+    double  S0 = -(GT-G0)/eT,  ST = -(GTT-GT)/eT,  umass = n_init*mass_spec;
+    alpha = (VT-V0)/(eT*(V0+VT)*.5);   rho = umass/V0;   Cp = T*(ST-S0)/(eT*umass);
     
     double mfT = resT.melt_vfrac(), mf0 = res.melt_vfrac();
     dphidT = (mfT - mf0)/eT;
@@ -188,6 +230,49 @@ void gcell::Gibbsmin_CG(){
         Cp = calc_Cp(eT*r1, nbest);
         }*/
     // cout << "al = " << alpha << "\t, rho: " << rho << "\t, Cp: " << Cp << endl;
+}
+bool gcell::issame_equili_species(tensor1d<double>& n0, tensor1d<double>& n1){
+    /* check the sizes of two arrays first */
+    if (n0.size() != n1.size()){
+	cout << "gcell:issame - array sizes don't match" << endl;
+    }
+
+    bool issame = 1;
+    for (int j=0; j<(int)n0.size(); j++){
+	if (n0[j]*n1[j]==0 and (n0[j]>0 or n1[j]>0)){ issame = 0;
+	    cout << j << " -- " << n0[j] << "\t" << n1[j] << "\t";
+	    break;
+	}
+    }
+
+    return issame;
+}
+double gcell::calc_volume(double T, double P, tensor1d<double>& nbest){
+
+
+    MoleculeData_G    slist(list_txt, T, P);
+    gibbsminCG        res(slist, nbest);
+    tensor1d<double>  n0 = res.getnbest();
+    double            G0 = res.getGbest() * (R*T);
+	
+    bool issame = false;   double GP = 0, eP = -1e7;
+    vector<double> eP_vals = {1e8, 1e7, 1e6, -1e7, -1e8};
+    for (double ePt : eP_vals){
+	MoleculeData_G    slistP(list_txt, T, P+ePt);
+	gibbsminCG        resP(slistP, nbest);
+	tensor1d<double>  nbestP = resP.getnbest();
+
+	GP     = resP.getGbest() * (R*T);
+	issame = issame_equili_species(nbest, nbestP);
+
+	if (issame){
+	    // for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << n0[j] << "\t" << nbestP[j] << endl; }
+	    eP = ePt; break;
+	}
+	cout << ePt/1e9 << " GPa, issame: " << issame << endl;	
+    }
+    
+    return (GP-G0)/eP;
 }
 double gcell::adiabat(){
     /* return adiabat gradient (al*T)/(rho*Cp) */

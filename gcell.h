@@ -52,9 +52,13 @@ class gcell{
     tensor1d<double> get_totalC(){return n_melt+n_solid;};
     tensor1d<double> get_masvec(){return mass_spec;};
     
-    void             Gibbsmin_CG();
+    void             Gibbsmin_CG_simple();
     double           melt_fraction();
     double           adiabat();
+
+    void             Gibbsmin_CG();
+    double           calc_volume(double, double, tensor1d<double>&);
+    bool             issame_equili_species(tensor1d<double>&, tensor1d<double>&);
     
     void             find_pointer();
     double           recalc_adiabat(double plus = 10);
@@ -109,8 +113,8 @@ class magma_ocean{
     tensor1d<double>  c_w;
     tensor1d<double>  M_layer;
     
-    int              isep;
-    double           rsolid;
+    int              isep;   // the top cell of
+    int              ibmo;   // 
 
     double           kappa_prev;
     
@@ -133,14 +137,18 @@ class magma_ocean{
     void    therm_structure_liq(double);
 
     /* mantle thermal evolution */
+    void    set_adiabat(double);
+    void    set_adiabat_up(int);
     void    set_rigid_boundary(double);
     double  find_rigid_boundary();
     double  solid_convection(double);
-    void    compact(double);
-    double  dTliq_Tsol(double);
     double  heat_capacity(double, double);
-    double  calc_Trheo(int, double);
-
+    double  calc_Trheo(int, double, double);
+    double  dTliq_Tsol(double);
+    
+    void    compact(double);
+    void    percolation_velocity(double);
+    
     /* old functions */
     void    grain_settle();
     void    homogenize();

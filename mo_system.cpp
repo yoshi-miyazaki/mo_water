@@ -176,20 +176,6 @@ void magma_ocean::therm_structure(double Tpotl){
 	}
     }
 }
-double magma_ocean::dTliq_Tsol(double P){
-    /*
-      return the temperature difference between solidus & liquidus
-    */
-    double PGPa = P/1e9;
-
-    double dT = 598.62;
-    if      (PGPa > 22){ dT =  598.62 + (PGPa-22)*20; }
-    else if (PGPa > 46){ dT = 1078.62 + (PGPa-46)*7;  }
-    else if (PGPa > 66){ dT = 1218.62 + (PGPa-66)*3.; }
-    else if (PGPa >120){ dT = 1280.62; }
-
-    return dT;
-}
 double magma_ocean::heat_capacity(double rbot, double rtop){
     /* calculate heat capacity between rbot and rtop */
     /* find the corresponding grid no. */
@@ -329,11 +315,11 @@ double magma_ocean::calc_Trheo(int i, double P, double mf_target){
     
     double T0 = 1000 + PGPa*10, T1 = 3000 + PGPa*20;
     magma[i].setT(T0);
-    magma[i].Gibbsmin_CG();
+    magma[i].Gibbsmin_CG_simple();
     double mf0 = magma[i].melt_fraction();
     
     magma[i].setT(T1);
-    magma[i].Gibbsmin_CG();
+    magma[i].Gibbsmin_CG_simple();
     double mf1 = magma[i].melt_fraction();
     
     while (T1 - T0 > 0.01){
@@ -344,10 +330,20 @@ double magma_ocean::calc_Trheo(int i, double P, double mf_target){
 	
 	if (mfA > mf_target){ T1 = TA;  mf1 = mfA; }
 	else                { T0 = TA;  mf0 = mfA; }
-
-	cout << T0 << "\t" << T1 << "\t" << mf0 << "\t" << mf1 << endl;
+	
     }
 
+    magma[i].setT(T1);
+    magma[i].Gibbsmin_CG();
+    cout << T0 << "\t" << T1 << "\t" << mf0 << "\t" << mf1 << endl;
+    cout << "mf final " << magma[i].melt_fraction() << endl;
+
+    tensor1d<double> nbest = magma[i].get_totalC();
+    for (int j=0; j<(int)nbest.size(); j++){
+	cout << nbest[j] << endl;
+    }
+    
+    // exit(2);
     
     return (T0 + T1)*.5;
 }
@@ -1277,9 +1273,16 @@ void magma_ocean::set_adiabat(double Tpotl){
 }
 
 void magma_ocean::set_adiabat_up(int i_in){
+
+    /*
     cout << " * " << i_in << endl;
+    tensor1d<double> n_here = magma[i_in].get_totalC();
+    tensor1d<double> n_zero(0.0, n_here.size());
+    
     for (int i=0; i<100; i++){
-	double T = 4010 + (double)i*0.05;
+	double T = 4020 + (double)i*1;
+	magma[i_in].set_meltC(n_here);
+	magma[i_in].set_solidC(n_zero);
 	magma[i_in].setT(T);
 	magma[i_in].Gibbsmin_CG();
 	
@@ -1287,6 +1290,7 @@ void magma_ocean::set_adiabat_up(int i_in){
     }
 
     return;
+    */
 
     /* from the mantle potential tempeature, 
        calculate the adiabatic temperature structure above r_rigid */
@@ -1305,7 +1309,7 @@ void magma_ocean::set_adiabat_up(int i_in){
 
 	// cout << mf - mf_up << "\t" << magma[i].getP() << endl;
 	int c = 0;
-	while ((mf - mf_dn < 0.01 and magma[i].getP() < 40e9 and mf_dn < 0.99) or mf < mf_dn){
+	while ((mf - mf_dn < 0.001 and magma[i].getP() < 40e9 and mf_dn < 0.99) or mf < mf_dn){
 	    dT = magma[i-2-c].adiabat() * magma[i-1-c].getdP();
 	    cout << Tnew << " --> " << T - dT << "\t" << mf << " <? " << mf_dn << "\t" << magma[i-1-c].getalpha() << "\t" << magma[i-1-c].getCp() << endl;
 	    
@@ -1316,8 +1320,9 @@ void magma_ocean::set_adiabat_up(int i_in){
 	    
 	    c++;
 	}
-	
-	if (i%1==0){ cout << i << "\t + " << Tnew << "\t" << mf << endl; }
+
+	tensor1d<double> nh = magma[i].get_totalC();
+	if (i%1==0){ cout << i << "\t + " << Tnew << "\t" << mf << "\t" << magma[i].getalpha() << "\t" << magma[i].getCp() << "\t" << magma[i].getalpha()/magma[i].getCp() << "\t" << nh[2] << endl; }
         // cout << "P = " << setw(7) << magma[i].getP()/1e9 << " -phi: " << mf << endl;
 
 
