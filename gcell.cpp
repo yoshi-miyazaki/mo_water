@@ -145,8 +145,28 @@ void gcell::Gibbsmin_CG(){
     tensor1d<double>  n_init = n_melt + n_solid;
     adjust_zero(n_init);
     
+    /* for upper mantle... */
+    string list_here = list_txt;
+    double P_upper   = 26e9;
+    if (P < P_upper and n_init.size() > 4){
+	list_here = "./molecule_lower.txt";
+	if (P < 19e9){      list_here = "./molecule_upper.txt"; }
+	else if (P < 24e9){ list_here = "./molecule_trans.txt"; }
+	
+	MoleculeData_G    slist(list_here, T, P);
+	tensor1d<double>  nconvert(0.0, slist.getnumofMolecule());
+	
+	/* transform n_init data to nconvert 
+	   ... the last seven molecules have to be
+	   --- MgSiO3, FeSiO3, MgO(p), FeO(p), MgO(l), FeO(l), SiO2(l)  */
+	int diff = nconvert.size() - n_init.size();
+	for (int j=0; j<(int)n_init.size(); j++){ nconvert[j+diff] = n_init[j]; }
+
+	n_init = nconvert;
+    }
+    
     /* calc equilibrium compositions */
-    MoleculeData_G    slist(list_txt, T, P);
+    MoleculeData_G    slist(list_here, T, P);
     gibbsminCG        res(slist, n_init);
     double            G0    = res.getGbest()*(R*T);
     tensor1d<double>  nbest = res.getnbest();
@@ -154,17 +174,17 @@ void gcell::Gibbsmin_CG(){
     /* try multiple rounds of calculation to ensure minimum, if necessary
        exist == n_init.size() means all species are present, so not much room for error */
     size_t exist = 0;
-    for (size_t j=0; j<n_init.size(); j++){
-	if (nbest[j]>0){ exist++; }
-    }
+    for (size_t j=0; j<n_init.size(); j++){ if (nbest[j]>0){ exist++; } }
+
+    tensor1d<double> nbest_low = nbest;
     if (exist != n_init.size()){
-    
 	/* perturb to lower T & higher P to ensure  */
 	double eT = -10,  eP = 1e8;
-	MoleculeData_G    slist_low(list_txt, T+eT, P+eP);
+	MoleculeData_G    slist_low(list_here, T+eT, P+eP);
 	gibbsminCG        res_low(slist_low, n_init);
-	tensor1d<double>  nbest_low = res_low.getnbest();
-    
+
+	nbest_low = res_low.getnbest();
+	
 	/* re-run calculation */
 	gibbsminCG        res1(slist, nbest_low);
 	double            G1 = res1.getGbest()*(R*T);
@@ -172,9 +192,82 @@ void gcell::Gibbsmin_CG(){
 	
 	/* pick the better one */
 	if (G1 < G0){    nbest = res1.getnbest();  G0 = G1; }
-	
     }
     
+    
+    /* perturb to calc alpha, rho, and Cp */
+    double eT = -1, eP = 1e7;
+    
+    MoleculeData_G    slistT(list_here, T+eT, P);
+    gibbsminCG        resT(slistT, nbest_low);         double GT = resT.getGbest()*(R*(T+eT));
+    tensor1d<double>  nbestT = resT.getnbest();
+    
+    MoleculeData_G    slistTT(list_here, T+2*eT, P);
+    gibbsminCG        resTT(slistTT, nbest_low);       double GTT= resTT.getGbest()*(R*(T+2*eT));
+    tensor1d<double>  nbestTT = resTT.getnbest();
+    
+    MoleculeData_G    slistP(list_here, T, P+eP);
+    gibbsminCG        resP(slistP, nbest_low);         double GP = resP.getGbest()*(R*T);
+    tensor1d<double>  nbestP = resP.getnbest();
+    
+    MoleculeData_G    slistTP(list_here, T+eT, P+eP);
+    gibbsminCG        resTP(slistTP, nbest_low);       double GTP= resTP.getGbest()*(R*(T+eT));
+    tensor1d<double>  nbestTP = resTP.getnbest();
+    
+    bool isT  = issame_equili_species(nbest, nbestT);
+    bool isTT = issame_equili_species(nbest, nbestTT);
+    bool isP  = issame_equili_species(nbest, nbestP);
+    bool isTP = issame_equili_species(nbest, nbestTP);
+
+    if (isT==false or isTT==false or isP==false or isTP==false and 0){
+	cout << endl << T << " K, " << P/1e9 << " GPa" << endl;
+	for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
+	// exit(2);
+    }
+
+        /* for upper mantle... */
+    if (P < P_upper and n_init.size() > 4){
+	tensor1d<double> n_rewrite(0.0, n_melt.size());
+	MoleculeData_G   slist_tmp(list_here, T, P);
+	massBalance      massbo(slist_tmp);
+
+	Matrix<double>   massm = massbo.get_massBalance();
+	tensor1d<double> ns = nbest;
+	for (int j=1; j<6; j++){ ns[nbest.size()-j] = 0.; }
+	
+	tensor1d<double> el = massm.transpose()*ns;
+	
+	//n_rewrite[0] = nbest[0]+nbest[2]+nbest[4]+nbest[6];  /* MgSiO3(p) */
+	//n_rewrite[1] = nbest[1]+nbest[3]+nbest[5]+nbest[7];  /* FeSiO3(p) */
+	//n_rewrite[2] = nbest[0]+nbest[2]+nbest[8];           /* MgO(p)    */
+	//n_rewrite[3] = nbest[1]+nbest[3]+nbest[9];           /* FeO(p)    */
+
+	if (el[0]+el[2]>0){
+	    n_rewrite[0] = el[1]*el[0]/(el[0]+el[2]);          /* MgSiO3(p) */
+	    n_rewrite[1] = el[1]*el[2]/(el[0]+el[2]);          /* FeSiO3(p) */
+	    n_rewrite[2] = el[0]-el[1]*el[0]/(el[0]+el[2]);    /* MgO(p)    */
+	    n_rewrite[3] = el[2]-el[1]*el[2]/(el[0]+el[2]);    /* FeO(p)    */
+	}
+	
+	n_rewrite[2]+= nbest[nbest.size()-5];
+	n_rewrite[3]+= nbest[nbest.size()-4];
+	n_rewrite[4] = nbest[nbest.size()-3];
+	n_rewrite[5] = nbest[nbest.size()-2];
+	n_rewrite[6] = nbest[nbest.size()-1];
+	
+	// for (int j=0; j<(int)n_rewrite.size(); j++){ cout << n_rewrite[j] << "\t"; } cout << endl;
+
+	
+	for (int j=0; j<(int)nbest.size(); j++){ cout << nbest[j] << "\t"; } cout << endl;
+	for (int j=0; j<(int)nbest.size(); j++){ cout << nbestP[j] << "\t"; } cout << endl;
+	for (int j=0; j<(int)nbest.size(); j++){ cout << nbestT[j] << "\t"; } cout << endl;
+	for (int j=0; j<(int)nbest.size(); j++){ cout << nbestTP[j] << "\t"; } cout << endl;
+	
+	nbest  = n_rewrite;
+	n_init = nbest;
+	m_comp = (int)nbest.size();
+    }
+
     /* store result */
     tensor1d<int>    phase = res.getphase();
     int m_comp = nbest.size();
@@ -191,22 +284,8 @@ void gcell::Gibbsmin_CG(){
         else              { n_solid[j] = nbest[j];}
     }
     
-    /* perturb to calc alpha, rho, and Cp */
-    double eT = -1;
-    MoleculeData_G    slistT(list_txt, T+eT, P);
-    gibbsminCG        resT(slistT, nbest);         double GT = resT.getGbest()*(R*(T+eT));
-    tensor1d<double>  nbestT = resT.getnbest();
-
-    
-    MoleculeData_G    slistTT(list_txt, T+2*eT, P);
-    gibbsminCG        resTT(slistTT, nbestT);       double GTT = resTT.getGbest()*(R*(T+2*eT));
-    tensor1d<double>  nbestTT = resTT.getnbest();
-    
-    
-    // for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
-    
-    double  V0 =  calc_volume(T,    P, nbest);
-    double  VT =  calc_volume(T+eT, P, nbestT);
+    double  V0 =  (GP-G0)/eP; // calc_volume(T,    P, nbest);
+    double  VT = (GTP-GT)/eP; // calc_volume(T+eT, P, nbestT);
     double  S0 = -(GT-G0)/eT,  ST = -(GTT-GT)/eT,  umass = n_init*mass_spec;
     alpha = (VT-V0)/(eT*(V0+VT)*.5);   rho = umass/V0;   Cp = T*(ST-S0)/(eT*umass);
     
@@ -215,21 +294,7 @@ void gcell::Gibbsmin_CG(){
 
     if (rhos==0){ rhos = rho; rhol = rho; }
     
-    // cout << T << "\t" << P/1e9 << "\t" << melt_fraction() << "\t" << alpha << "\t" << Cp << "\t" << rho << "\t ->" << (umass/VT) << endl;
-    
-    /* to avoid unrealistic result 
-    while (alpha<0 or alpha>0.3){
-        cout << "RECALC thermal " << alpha << endl;
-        double r1 = (0.1*(double)rand()/RAND_MAX*2), r2 = (0.1*(double)rand()/RAND_MAX*2);
-        alpha = calc_alpha(eT*r1, eP*r2, nbest);
-    }
-    if (rho < 1000){ rho  = 3500; }
-    while (Cp <= 0 or Cp >3e6){
-        cout << "RECALC Cp " << Cp << endl;
-        double r1 = (0.1+(double)rand()/RAND_MAX*2);
-        Cp = calc_Cp(eT*r1, nbest);
-        }*/
-    // cout << "al = " << alpha << "\t, rho: " << rho << "\t, Cp: " << Cp << endl;
+    // cout << T << "\t" << P/1e9 << "\t" << melt_fraction() << "\t" << alpha << "\t" << Cp << "\t" << rho << "\t ->" << (umass/VT) << endl;    
 }
 bool gcell::issame_equili_species(tensor1d<double>& n0, tensor1d<double>& n1){
     /* check the sizes of two arrays first */
@@ -240,7 +305,7 @@ bool gcell::issame_equili_species(tensor1d<double>& n0, tensor1d<double>& n1){
     bool issame = 1;
     for (int j=0; j<(int)n0.size(); j++){
 	if (n0[j]*n1[j]==0 and (n0[j]>0 or n1[j]>0)){ issame = 0;
-	    cout << j << " -- " << n0[j] << "\t" << n1[j] << "\t";
+	    // cout << j << " -- " << n0[j] << "\t" << n1[j] << "\t";
 	    break;
 	}
     }
@@ -248,7 +313,7 @@ bool gcell::issame_equili_species(tensor1d<double>& n0, tensor1d<double>& n1){
     return issame;
 }
 double gcell::calc_volume(double T, double P, tensor1d<double>& nbest){
-
+    /* calc volume for */
 
     MoleculeData_G    slist(list_txt, T, P);
     gibbsminCG        res(slist, nbest);
@@ -256,7 +321,7 @@ double gcell::calc_volume(double T, double P, tensor1d<double>& nbest){
     double            G0 = res.getGbest() * (R*T);
 	
     bool issame = false;   double GP = 0, eP = -1e7;
-    vector<double> eP_vals = {1e8, 1e7, 1e6, -1e7, -1e8};
+    vector<double> eP_vals = {1e8, 1e7, 1e6, -1e8, -1e7};
     for (double ePt : eP_vals){
 	MoleculeData_G    slistP(list_txt, T, P+ePt);
 	gibbsminCG        resP(slistP, nbest);
@@ -269,7 +334,7 @@ double gcell::calc_volume(double T, double P, tensor1d<double>& nbest){
 	    // for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << n0[j] << "\t" << nbestP[j] << endl; }
 	    eP = ePt; break;
 	}
-	cout << ePt/1e9 << " GPa, issame: " << issame << endl;	
+	cout << ePt/1e9 << " GPa, issame: " << (GP-G0)/ePt << endl;	
     }
     
     return (GP-G0)/eP;
