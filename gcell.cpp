@@ -112,6 +112,11 @@ void gcell::adjust_zero(tensor1d<double>& n_in){
     for (int j=0; j<m_comp; j++){
 	if (n_in[j] < nmax*DBL_MIN ){ n_in[j] = 0.; }
     }
+
+    /* avoid small melt fraction */
+    if (melt_fraction() < 0.001){
+	for (int j=m_comp-3; j<m_comp; j++){ n_in[j] = 0; }
+    }
 }
 void gcell::Gibbsmin_CG_simple(){
     /* eliminate negligible mole amounts */
@@ -146,9 +151,25 @@ void gcell::Gibbsmin_CG(){
     adjust_zero(n_init);
     
     /* for upper mantle... */
+    int    option = 0;
     string list_here = list_txt;
-    double P_upper   = 26e9;
-    if (P < P_upper and n_init.size() > 4){
+    double P_upper   = 26e9, mf_min = 1e-5, mf_small = 0.01;
+    // cout << "mf = " << melt_fraction() << endl;
+    
+    if (melt_fraction() < mf_min and P > P_upper){
+	option    = 1;
+	list_here = "./spec_sol_only.txt";
+	
+	tensor1d<double> nconvert(0.0, 4);
+	for (int j=0; j<(int)nconvert.size(); j++){ nconvert[j] = n_init[j]; }
+	
+	n_init = nconvert;
+    }
+    else if (melt_fraction() < mf_small and melt_fraction() > 0 and P > P_upper){
+	option    = 2;
+    }
+    else if (P < P_upper and n_init.size() > 4){
+	option    = 3;
 	list_here = "./molecule_lower.txt";
 	if (P < 19e9){      list_here = "./molecule_upper.txt"; }
 	else if (P < 24e9){ list_here = "./molecule_trans.txt"; }
@@ -175,11 +196,12 @@ void gcell::Gibbsmin_CG(){
        exist == n_init.size() means all species are present, so not much room for error */
     size_t exist = 0;
     for (size_t j=0; j<n_init.size(); j++){ if (nbest[j]>0){ exist++; } }
-
+    
     tensor1d<double> nbest_low = nbest;
     if (exist != n_init.size()){
 	/* perturb to lower T & higher P to ensure  */
 	double eT = -10,  eP = 1e8;
+	if (option == 2){ eT = 1;  eP = -1e8; }
 	MoleculeData_G    slist_low(list_here, T+eT, P+eP);
 	gibbsminCG        res_low(slist_low, n_init);
 
@@ -194,9 +216,9 @@ void gcell::Gibbsmin_CG(){
 	if (G1 < G0){    nbest = res1.getnbest();  G0 = G1; }
     }
     
-    
     /* perturb to calc alpha, rho, and Cp */
     double eT = -1, eP = 1e7;
+    if (option == 2){ eT = 1;  eP = -1e7; }
     
     MoleculeData_G    slistT(list_here, T+eT, P);
     gibbsminCG        resT(slistT, nbest_low);         double GT = resT.getGbest()*(R*(T+eT));
@@ -214,19 +236,23 @@ void gcell::Gibbsmin_CG(){
     gibbsminCG        resTP(slistTP, nbest_low);       double GTP= resTP.getGbest()*(R*(T+eT));
     tensor1d<double>  nbestTP = resTP.getnbest();
     
+    MoleculeData_G    slistPP(list_here, T, P+2*eP);
+    gibbsminCG        resPP(slistPP, nbest_low);       double GPP = resPP.getGbest()*(R*T);
+    tensor1d<double>  nbestPP = resPP.getnbest();
+    
     bool isT  = issame_equili_species(nbest, nbestT);
     bool isTT = issame_equili_species(nbest, nbestTT);
     bool isP  = issame_equili_species(nbest, nbestP);
     bool isTP = issame_equili_species(nbest, nbestTP);
+    
+    /* for upper mantle... */
+    if (option == 1){
+	tensor1d<double> n_rewrite(0.0, n_melt.size());
+	for (int j=0; j<(int)nbest.size(); j++){ n_rewrite[j] = nbest[j]; }
 
-    if (isT==false or isTT==false or isP==false or isTP==false and 0){
-	cout << endl << T << " K, " << P/1e9 << " GPa" << endl;
-	for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
-	// exit(2);
+	nbest  = n_rewrite;
     }
-
-        /* for upper mantle... */
-    if (P < P_upper and n_init.size() > 4){
+    else if (option == 3){
 	tensor1d<double> n_rewrite(0.0, n_melt.size());
 	MoleculeData_G   slist_tmp(list_here, T, P);
 	massBalance      massbo(slist_tmp);
@@ -236,12 +262,6 @@ void gcell::Gibbsmin_CG(){
 	for (int j=1; j<6; j++){ ns[nbest.size()-j] = 0.; }
 	
 	tensor1d<double> el = massm.transpose()*ns;
-	
-	//n_rewrite[0] = nbest[0]+nbest[2]+nbest[4]+nbest[6];  /* MgSiO3(p) */
-	//n_rewrite[1] = nbest[1]+nbest[3]+nbest[5]+nbest[7];  /* FeSiO3(p) */
-	//n_rewrite[2] = nbest[0]+nbest[2]+nbest[8];           /* MgO(p)    */
-	//n_rewrite[3] = nbest[1]+nbest[3]+nbest[9];           /* FeO(p)    */
-
 	if (el[0]+el[2]>0){
 	    n_rewrite[0] = el[1]*el[0]/(el[0]+el[2]);          /* MgSiO3(p) */
 	    n_rewrite[1] = el[1]*el[2]/(el[0]+el[2]);          /* FeSiO3(p) */
@@ -255,21 +275,20 @@ void gcell::Gibbsmin_CG(){
 	n_rewrite[5] = nbest[nbest.size()-2];
 	n_rewrite[6] = nbest[nbest.size()-1];
 	
-	// for (int j=0; j<(int)n_rewrite.size(); j++){ cout << n_rewrite[j] << "\t"; } cout << endl;
-
 	
-	for (int j=0; j<(int)nbest.size(); j++){ cout << nbest[j] << "\t"; } cout << endl;
-	for (int j=0; j<(int)nbest.size(); j++){ cout << nbestP[j] << "\t"; } cout << endl;
-	for (int j=0; j<(int)nbest.size(); j++){ cout << nbestT[j] << "\t"; } cout << endl;
-	for (int j=0; j<(int)nbest.size(); j++){ cout << nbestTP[j] << "\t"; } cout << endl;
+	/*
+	  for (int j=0; j<(int)n_rewrite.size(); j++){ cout << n_rewrite[j] << "\t"; } cout << endl;
+	  
+	  for (int j=0; j<(int)nbest.size(); j++){ cout << nbest[j] << "\t"; } cout << endl;
+	  for (int j=0; j<(int)nbest.size(); j++){ cout << nbestP[j] << "\t"; } cout << endl;
+	  for (int j=0; j<(int)nbest.size(); j++){ cout << nbestT[j] << "\t"; } cout << endl;
+	  for (int j=0; j<(int)nbest.size(); j++){ cout << nbestTP[j] << "\t"; } cout << endl;
+	*/
 	
 	nbest  = n_rewrite;
-	n_init = nbest;
-	m_comp = (int)nbest.size();
     }
-
+    
     /* store result */
-    tensor1d<int>    phase = res.getphase();
     int m_comp = nbest.size();
     if (m_comp != n_melt.size()){
         cout << "ERROR: no. of species not expected! " << m_comp;
@@ -279,22 +298,34 @@ void gcell::Gibbsmin_CG(){
         }
     }
     n_melt = 0; n_solid = 0;  /* reset composition */
+    tensor1d<int>    phase(0.0, nbest.size());
     for (int j=0; j<m_comp; j++){
+	if (j>m_comp-4)   { phase[j] = 1;         }
         if (phase[j] == 1){ n_melt[j]  = nbest[j];}
         else              { n_solid[j] = nbest[j];}
     }
     
-    double  V0 =  (GP-G0)/eP; // calc_volume(T,    P, nbest);
-    double  VT = (GTP-GT)/eP; // calc_volume(T+eT, P, nbestT);
-    double  S0 = -(GT-G0)/eT,  ST = -(GTT-GT)/eT,  umass = n_init*mass_spec;
+    double  V0 =  (GP-G0)/eP;
+    double  VP = (GPP-GP)/eP;
+    double  VT = (GTP-GT)/eP;
+    double  S0 = -(GT-G0)/eT,  ST = -(GTT-GT)/eT,  umass = nbest*mass_spec;
+    double  Kt = -V0*(eP/(VP-V0));
     alpha = (VT-V0)/(eT*(V0+VT)*.5);   rho = umass/V0;   Cp = T*(ST-S0)/(eT*umass);
+    Ks    = Kt / (1-alpha*alpha*T*Kt/(rho*Cp));
+    
+    // cout << P/1e9 << " GPa \t" << Ks << "\t" << Kt << "\t" << (1-alpha*alpha*T*Kt/(rho*Cp)) << endl;
     
     double mfT = resT.melt_vfrac(), mf0 = res.melt_vfrac();
     dphidT = (mfT - mf0)/eT;
 
     if (rhos==0){ rhos = rho; rhol = rho; }
-    
-    // cout << T << "\t" << P/1e9 << "\t" << melt_fraction() << "\t" << alpha << "\t" << Cp << "\t" << rho << "\t ->" << (umass/VT) << endl;    
+
+    if (isT==false or isTT==false or isP==false or isTP==false){
+	cout << endl << T << " K, " << P/1e9 << " GPa" << endl;
+	for (int j=0; j<m_comp; j++){ cout << n_init[j] << "\t" << nbest[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
+	cout << T << "\t" << P/1e9 << "\t" << melt_fraction() << "\t" << alpha << "\t" << Cp << "\t" << rho << "\t ->" << (umass/VT) << endl;    
+	// exit(2);
+    }
 }
 bool gcell::issame_equili_species(tensor1d<double>& n0, tensor1d<double>& n1){
     /* check the sizes of two arrays first */
@@ -312,45 +343,18 @@ bool gcell::issame_equili_species(tensor1d<double>& n0, tensor1d<double>& n1){
 
     return issame;
 }
-double gcell::calc_volume(double T, double P, tensor1d<double>& nbest){
-    /* calc volume for */
-
-    MoleculeData_G    slist(list_txt, T, P);
-    gibbsminCG        res(slist, nbest);
-    tensor1d<double>  n0 = res.getnbest();
-    double            G0 = res.getGbest() * (R*T);
-	
-    bool issame = false;   double GP = 0, eP = -1e7;
-    vector<double> eP_vals = {1e8, 1e7, 1e6, -1e8, -1e7};
-    for (double ePt : eP_vals){
-	MoleculeData_G    slistP(list_txt, T, P+ePt);
-	gibbsminCG        resP(slistP, nbest);
-	tensor1d<double>  nbestP = resP.getnbest();
-
-	GP     = resP.getGbest() * (R*T);
-	issame = issame_equili_species(nbest, nbestP);
-
-	if (issame){
-	    // for (int j=0; j<m_comp; j++){ cout << nbest[j] << "\t" << n0[j] << "\t" << nbestP[j] << endl; }
-	    eP = ePt; break;
-	}
-	cout << ePt/1e9 << " GPa, issame: " << (GP-G0)/ePt << endl;	
-    }
-    
-    return (GP-G0)/eP;
-}
 double gcell::adiabat(){
     /* return adiabat gradient (al*T)/(rho*Cp) */
-    if (alpha < 0 or alpha > 6e-3 or Cp < 0){
-        double dT = recalc_adiabat(1.);
+    if (alpha < 0 or alpha > 1e-4 or Cp < 0 or rho < 0 or dphidT < 0){
+        double dT = recalc_adiabat(1.);	
     }
     
     return (alpha*T)/(rho*Cp);
 }
 double gcell::recalc_adiabat(double plus){
-    double pert  = plus*2*((double)rand()/RAND_MAX*2 - 1.0);
-    double pertP = plus*((double)rand()/RAND_MAX*2 - 1.0)*1e8;
-    double eT = 0.1 + 0.1*(double)rand()/RAND_MAX,  eP = 1e4 + 1e5*(double)rand()/RAND_MAX;
+    double pert  = plus*2*((double)rand()/RAND_MAX*2 - 0);  // CHANGE -1.0 -> 0.0
+    double pertP = -plus*((double)rand()/RAND_MAX*2 - 0)*1e8;
+    double eT = 1 + 0.1*(double)rand()/RAND_MAX,  eP = -1e7 + 1e5*(double)rand()/RAND_MAX;
     tensor1d<double> n_init = n_melt + n_solid;
     // cout << "eT = " << eT<< " @" << T+pert << "K, P=" << (P+pertP)/1e9 << endl;
     
@@ -391,13 +395,21 @@ double gcell::recalc_adiabat(double plus){
     dphidT = (mfT - mf0)/eT;
 
     // cout << "\t S0: " << S0 << "\t ST: " << ST << endl;
-    cout << "++  alpha = " << alpha << " , Cp = " << Cp << " ,rho = " << rho << endl;
+    // cout << "++  alpha = " << alpha << " , Cp = " << Cp << " ,rho = " << rho << "\t T= " << T << "\t" << P/1e9 << " GPa. " << int(plus) << endl;
     
     /*
     cout << "grid com: " << endl;
     for (int j=0; j<(int)nbest.size(); j++){ cout << nbest[j]<<"\t"<<nP[j]<<"\t"<<nT[j]<<"\t"<<nTP[j]<<"\t"<<nTT[j]<<endl; }
     */
     
-    if (alpha < 0 or Cp < 0){ plus++; return recalc_adiabat(plus); }
-    else  { cout << "res:" << (alpha*T)/(rho*Cp) << endl; return (alpha*T)/(rho*Cp); }
+    if ((alpha < 0 or Cp < 0 or rho < 0) and plus < 3){ plus++; return recalc_adiabat(plus); }
+    else  {
+	// cout << "res:" << (alpha*T)/(rho*Cp) << endl;
+	if (plus > 2.5){
+	    alpha = 2e-5;
+	    Cp    = 2000;
+	    rho   = 4000;
+	}
+	return (alpha*T)/(rho*Cp);
+    }
 }

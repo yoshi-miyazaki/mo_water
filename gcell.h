@@ -45,19 +45,20 @@ class gcell{
     double           getrhol()   {return rhol;  };
     double           getalpha()  {return alpha; };
     double           getCp()     {return Cp; };
+    double           getKs()     {return Ks; };
     double           getdphidT() {return dphidT; };
     Matrix<double>   get_massm() {return massm;  };
     tensor1d<double> get_meltC() {return n_melt; };
     tensor1d<double> get_solidC(){return n_solid;};
     tensor1d<double> get_totalC(){return n_melt+n_solid;};
     tensor1d<double> get_masvec(){return mass_spec;};
+    string           get_list()  {return list_txt;};
     
     void             Gibbsmin_CG_simple();
     double           melt_fraction();
     double           adiabat();
 
     void             Gibbsmin_CG();
-    double           calc_volume(double, double, tensor1d<double>&);
     bool             issame_equili_species(tensor1d<double>&, tensor1d<double>&);
     
     void             find_pointer();
@@ -72,7 +73,8 @@ class gcell{
     double           rhos;
     double           rhol;
     double           alpha;
-    double           Cp;        /* in J/(K*kg) */
+    double           Cp;        /* J/(K*kg) */
+    double           Ks;        /* Pa       */
     double           dphidT;
     
     string           list_txt;
@@ -90,7 +92,7 @@ class gcell{
  ---------------------------------------------------------------------------*/
 class magma_ocean{
  public:
-    magma_ocean(const int&, const double&, const double&, const double&, const initcomp&);
+    magma_ocean(const int&, const double&, const double &, const double&, const double&, const initcomp&);
     void  next(double);
     void  output(string);
     void  read_input(string);
@@ -121,6 +123,7 @@ class magma_ocean{
     /* atmosphere & core temperatuers */
     double           Tsurf;
     double           Tcore;
+    double           g;
     
     /* atmosphere related */
     tensor1d<double> v_Fconv;
@@ -146,8 +149,8 @@ class magma_ocean{
     double  calc_Trheo(int, double, double);
     double  dTliq_Tsol(double);
     
-    void    compact(double);
-    void    percolation_velocity(double);
+    void    compact(double, const tensor1d<double>&);
+    tensor1d<double>  percolation_velocity(double);
     
     /* old functions */
     void    grain_settle();
