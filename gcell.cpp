@@ -76,8 +76,8 @@ double gcell::melt_fraction(){
     /* calc volume fraction of melt
        ... applicable ONLY for the MgO-FeO-SiO2 ternary system */
     MoleculeData_G   slist(list_txt, T, P);
-    massBalance      massbo(slist);
-    Matrix<double>   massm  = massbo.get_massBalance().transpose();
+    // massBalance      massbo(slist);
+    // Matrix<double>   massm  = massbo.get_massBalance().transpose();
     
     /* reassure n_melt & n_solid are stored correctly */
     tensor1d<double> ntotl = get_totalC();
@@ -114,7 +114,7 @@ void gcell::adjust_zero(tensor1d<double>& n_in){
     }
 
     /* avoid small melt fraction */
-    if (melt_fraction() < 0.001){
+    if (melt_fraction() < 0.001 and n_in.size() > 4){
 	for (int j=m_comp-3; j<m_comp; j++){ n_in[j] = 0; }
     }
 }
@@ -145,6 +145,83 @@ void gcell::Gibbsmin_CG_simple(){
         else              { n_solid[j] = nbest[j];}
     }    
 }
+void gcell::Gibbsmin_CG_rho(){
+    /* eliminate negligible mole amounts */
+    tensor1d<double>  n_init = n_melt + n_solid;
+    
+    /* for upper mantle... */
+    int    option = 0;
+    
+    /* calc equilibrium compositions */
+    MoleculeData_G    slist(list_txt, T, P);
+    gibbsminCG        res(slist, n_init);
+    double            G0    = res.getGbest()*(R*T);
+    tensor1d<double>  nbest = res.getnbest();
+    
+    /* try multiple rounds of calculation to ensure minimum, if necessary
+       exist == n_init.size() means all species are present, so not much room for error */
+    size_t exist = 0;
+    for (size_t j=0; j<n_init.size(); j++){ if (nbest[j]>0){ exist++; } }
+    
+    if (exist != n_init.size()){
+	/* perturb to lower T & higher P to ensure the emergence of low-concentration species  */
+	double eT = -10,  eP = 1e8;
+	if (option == 2){ eT = 1;  eP = -1e8; }
+	MoleculeData_G    slist_low(list_txt, T+eT, P+eP);
+	gibbsminCG        res_low(slist_low, n_init);
+
+	tensor1d<double> nbest_low = res_low.getnbest();
+	
+	/* re-run calculation */
+	gibbsminCG        res1(slist, nbest_low);
+	double            G1 = res1.getGbest()*(R*T);
+	// cout << "G comp: " << G0 << "\t" << G1 << "\t G0-G1 = " << G0-G1 << endl;
+	
+	/* pick the better one */
+	if (G1 < G0){    nbest = res1.getnbest();  G0 = G1; cout << "+";}
+    }
+    
+    /* extract stable phase information */
+    double eps = 1e-10;
+    vector<string>   active_species;
+    vector<int>      active_idx;
+    for (int j=0; j<(int)n_init.size(); j++){
+	if (nbest[j] > eps or list_txt == "spec_sol_only.txt" or list_txt == "spec_liq_only.txt"){
+	    active_species.push_back(slist[j].getMoleculeName());
+	    active_idx.push_back(j);
+	}
+    }
+    
+    tensor1d<double> nbest_active(0.0, active_idx.size());
+    for (int j=0; j<(int)nbest_active.size(); j++){ nbest_active[j] = nbest[active_idx[j]]; }
+    
+    /* perturb to calc alpha, rho, and Cp */
+    double eP = 1e7;
+    
+    MoleculeData_G    slistP(active_species, T, P+eP);
+    gibbsminCG        resP(slistP, nbest_active);         double GP = resP.getGbest()*(R*T);
+    tensor1d<double>  nbestP = resP.getnbest();    
+    
+    /* store result */
+    int m_comp = nbest.size();
+    if (m_comp != n_melt.size()){
+        cout << "ERROR: no. of species not expected! " << m_comp;
+        cout << " but, " << n_melt.size() << endl;
+        for (int j=0; j<m_comp; j++){
+            cout << slist[j].getMoleculeName()<<"\t"<<n_melt[j]<<" -> "<<nbest[j]<<endl;
+        }
+    }
+    n_melt = 0; n_solid = 0;  /* reset composition */
+    tensor1d<int>    phase(0.0, nbest.size());
+    for (int j=0; j<m_comp; j++){
+	if (j>m_comp-4)   { phase[j] = 1;         }
+        if (phase[j] == 1){ n_melt[j]  = nbest[j];}
+        else              { n_solid[j] = nbest[j];}
+    }
+    
+    double  V0 = (GP-G0)/eP, umass = nbest*mass_spec;   rho = umass/V0;     
+}
+
 void gcell::Gibbsmin_CG(){
     /* eliminate negligible mole amounts */
     tensor1d<double>  n_init = n_melt + n_solid;
@@ -197,7 +274,6 @@ void gcell::Gibbsmin_CG(){
     size_t exist = 0;
     for (size_t j=0; j<n_init.size(); j++){ if (nbest[j]>0){ exist++; } }
     
-    tensor1d<double> nbest_low = nbest;
     if (exist != n_init.size()){
 	/* perturb to lower T & higher P to ensure  */
 	double eT = -10,  eP = 1e8;
@@ -205,7 +281,7 @@ void gcell::Gibbsmin_CG(){
 	MoleculeData_G    slist_low(list_here, T+eT, P+eP);
 	gibbsminCG        res_low(slist_low, n_init);
 
-	nbest_low = res_low.getnbest();
+	tensor1d<double> nbest_low = res_low.getnbest();
 	
 	/* re-run calculation */
 	gibbsminCG        res1(slist, nbest_low);
@@ -213,37 +289,53 @@ void gcell::Gibbsmin_CG(){
 	// cout << "G comp: " << G0 << "\t" << G1 << "\t G0-G1 = " << G0-G1 << endl;
 	
 	/* pick the better one */
-	if (G1 < G0){    nbest = res1.getnbest();  G0 = G1; }
+	if (G1 < G0){    nbest = res1.getnbest();  G0 = G1; cout << "+";}
     }
+
+    /* extract stable phase information */
+    double eps = 1e-10;
+    vector<string>   active_species;
+    vector<int>      active_idx;
+    for (int j=0; j<(int)n_init.size(); j++){
+	if (nbest[j] > eps){
+	    active_species.push_back(slist[j].getMoleculeName());
+	    active_idx.push_back(j);
+	}
+    }
+
+    tensor1d<double> nbest_active(0.0, active_idx.size());
+    for (int j=0; j<(int)nbest_active.size(); j++){ nbest_active[j] = nbest[active_idx[j]]; }
+    // cout << j << "\t" << active_idx[j] << "\t" << nbest_active[j] << "\t / " << nbest_active.size() << endl;
+
     
     /* perturb to calc alpha, rho, and Cp */
     double eT = -1, eP = 1e7;
     if (option == 2){ eT = 1;  eP = -1e7; }
     
-    MoleculeData_G    slistT(list_here, T+eT, P);
-    gibbsminCG        resT(slistT, nbest_low);         double GT = resT.getGbest()*(R*(T+eT));
+    MoleculeData_G    slistT(active_species, T+eT, P);
+    gibbsminCG        resT(slistT, nbest_active);         double GT = resT.getGbest()*(R*(T+eT));
     tensor1d<double>  nbestT = resT.getnbest();
     
-    MoleculeData_G    slistTT(list_here, T+2*eT, P);
-    gibbsminCG        resTT(slistTT, nbest_low);       double GTT= resTT.getGbest()*(R*(T+2*eT));
+    MoleculeData_G    slistTT(active_species, T+2*eT, P);
+    gibbsminCG        resTT(slistTT, nbest_active);       double GTT= resTT.getGbest()*(R*(T+2*eT));
     tensor1d<double>  nbestTT = resTT.getnbest();
     
-    MoleculeData_G    slistP(list_here, T, P+eP);
-    gibbsminCG        resP(slistP, nbest_low);         double GP = resP.getGbest()*(R*T);
+    MoleculeData_G    slistP(active_species, T, P+eP);
+    gibbsminCG        resP(slistP, nbest_active);         double GP = resP.getGbest()*(R*T);
     tensor1d<double>  nbestP = resP.getnbest();
     
-    MoleculeData_G    slistTP(list_here, T+eT, P+eP);
-    gibbsminCG        resTP(slistTP, nbest_low);       double GTP= resTP.getGbest()*(R*(T+eT));
+    MoleculeData_G    slistTP(active_species, T+eT, P+eP);
+    gibbsminCG        resTP(slistTP, nbest_active);       double GTP= resTP.getGbest()*(R*(T+eT));
     tensor1d<double>  nbestTP = resTP.getnbest();
     
-    MoleculeData_G    slistPP(list_here, T, P+2*eP);
-    gibbsminCG        resPP(slistPP, nbest_low);       double GPP = resPP.getGbest()*(R*T);
+    MoleculeData_G    slistPP(active_species, T, P+2*eP);
+    gibbsminCG        resPP(slistPP, nbest_active);       double GPP = resPP.getGbest()*(R*T);
     tensor1d<double>  nbestPP = resPP.getnbest();
     
-    bool isT  = issame_equili_species(nbest, nbestT);
-    bool isTT = issame_equili_species(nbest, nbestTT);
-    bool isP  = issame_equili_species(nbest, nbestP);
-    bool isTP = issame_equili_species(nbest, nbestTP);
+    bool isT  = issame_equili_species(nbest_active, nbestT);
+    bool isTT = issame_equili_species(nbest_active, nbestTT);
+    bool isP  = issame_equili_species(nbest_active, nbestP);
+    bool isTP = issame_equili_species(nbest_active, nbestTP);
     
     /* for upper mantle... */
     if (option == 1){
@@ -352,6 +444,7 @@ double gcell::adiabat(){
     return (alpha*T)/(rho*Cp);
 }
 double gcell::recalc_adiabat(double plus){
+    cout << "$";
     double pert  = plus*2*((double)rand()/RAND_MAX*2 - 0);  // CHANGE -1.0 -> 0.0
     double pertP = -plus*((double)rand()/RAND_MAX*2 - 0)*1e8;
     double eT = 1 + 0.1*(double)rand()/RAND_MAX,  eP = -1e7 + 1e5*(double)rand()/RAND_MAX;

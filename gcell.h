@@ -55,6 +55,7 @@ class gcell{
     string           get_list()  {return list_txt;};
     
     void             Gibbsmin_CG_simple();
+    void             Gibbsmin_CG_rho();
     double           melt_fraction();
     double           adiabat();
 
@@ -128,6 +129,7 @@ class magma_ocean{
     /* atmosphere related */
     tensor1d<double> v_Fconv;
     tensor1d<double> v_Tsurf;
+    tensor1d<double> T_Gibbs;  /* T at which Gibbsmin was last run per cell */
 
     void                   read_Fconv_Tsurf(string);
     double                 Tsurf2F(double);
