@@ -242,9 +242,6 @@ void gcell::Gibbsmin_CG(){
 	
 	n_init = nconvert;
     }
-    else if (melt_fraction() < mf_small and melt_fraction() > 0 and P > P_upper){
-	option    = 2;
-    }
     else if (P < P_upper and n_init.size() > 4){
 	option    = 3;
 	list_here = "./molecule_lower.txt";
@@ -275,9 +272,10 @@ void gcell::Gibbsmin_CG(){
     for (size_t j=0; j<n_init.size(); j++){ if (nbest[j]>0){ exist++; } }
     
     if (exist != n_init.size()){
-	/* perturb to lower T & higher P to ensure  */
+	/* perturb to lower T & higher P to ensure small molecules are also present  */
 	double eT = -10,  eP = 1e8;
-	if (option == 2){ eT = 1;  eP = -1e8; }
+	if (melt_fraction() < mf_small){ eT = 1;  eP = -1e8; }
+	
 	MoleculeData_G    slist_low(list_here, T+eT, P+eP);
 	gibbsminCG        res_low(slist_low, n_init);
 
@@ -310,7 +308,7 @@ void gcell::Gibbsmin_CG(){
     
     /* perturb to calc alpha, rho, and Cp */
     double eT = -1, eP = 1e7;
-    if (option == 2){ eT = 1;  eP = -1e7; }
+    if (melt_fraction() < mf_small){ eT = 1;  eP = -1e7; }
     
     MoleculeData_G    slistT(active_species, T+eT, P);
     gibbsminCG        resT(slistT, nbest_active);         double GT = resT.getGbest()*(R*(T+eT));
@@ -328,9 +326,6 @@ void gcell::Gibbsmin_CG(){
     gibbsminCG        resTP(slistTP, nbest_active);       double GTP= resTP.getGbest()*(R*(T+eT));
     tensor1d<double>  nbestTP = resTP.getnbest();
     
-    MoleculeData_G    slistPP(active_species, T, P+2*eP);
-    gibbsminCG        resPP(slistPP, nbest_active);       double GPP = resPP.getGbest()*(R*T);
-    tensor1d<double>  nbestPP = resPP.getnbest();
     
     bool isT  = issame_equili_species(nbest_active, nbestT);
     bool isTT = issame_equili_species(nbest_active, nbestTT);
@@ -398,12 +393,9 @@ void gcell::Gibbsmin_CG(){
     }
     
     double  V0 =  (GP-G0)/eP;
-    double  VP = (GPP-GP)/eP;
     double  VT = (GTP-GT)/eP;
     double  S0 = -(GT-G0)/eT,  ST = -(GTT-GT)/eT,  umass = nbest*mass_spec;
-    double  Kt = -V0*(eP/(VP-V0));
     alpha = (VT-V0)/(eT*(V0+VT)*.5);   rho = umass/V0;   Cp = T*(ST-S0)/(eT*umass);
-    Ks    = Kt / (1-alpha*alpha*T*Kt/(rho*Cp));
     
     // cout << P/1e9 << " GPa \t" << Ks << "\t" << Kt << "\t" << (1-alpha*alpha*T*Kt/(rho*Cp)) << endl;
     
@@ -413,7 +405,7 @@ void gcell::Gibbsmin_CG(){
     if (rhos==0){ rhos = rho; rhol = rho; }
 
     if (isT==false or isTT==false or isP==false or isTP==false){
-	cout << endl << T << " K, " << P/1e9 << " GPa" << endl;
+	cout << endl << T << " K, " << P/1e9 << " GPa - CG" << endl;
 	for (int j=0; j<m_comp; j++){ cout << n_init[j] << "\t" << nbest[j] << "\t" << nbestT[j] << "\t" << nbestTT[j] << endl; }
 	cout << T << "\t" << P/1e9 << "\t" << melt_fraction() << "\t" << alpha << "\t" << Cp << "\t" << rho << "\t ->" << (umass/VT) << endl;    
 	// exit(2);

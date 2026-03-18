@@ -264,7 +264,7 @@ void magma_ocean::next(double dt){
     /* thermal evolution of liquid layer  */
     double delT = (Fsurf - Frb)*dt/Cpmagma, Tbot = magma[isep+1].getT();
     Tpotl -= delT; // Tbot -= delT;
-    if (isnan(Tpotl)){ exit(2); }
+    if (std::isnan(Tpotl)){ exit(2); }
     // magma[isep+1].setT(Tbot);}
     
     cout << "Tpotl =  "<<Tpotl<<" K. Lm = "<< Lm <<  "\t Tsurf: "<< Tsurf << "\t Tsep: " << Tbot <<endl;
@@ -521,7 +521,7 @@ double magma_ocean::solid_convection(double dt){
 	     */
 	    double rho      = magma[i].getrho();
 	    double ddrhodrT = 2e-5 * rho * superad[i];
-	    if     (superdrho[i] < 0 and superdrho[i]*(-0.001) > ddrhodrT and j==0){
+	    if     (superdrho[i] < 0 and superdrho[i]*(-0.001) > ddrhodrT and i < 10){
 		cout << i << " P " << superdrho[i] << "\t" << ddrhodrT << "\t" << dTdr[i] - dTdr_ad[i] << endl;
 		ddrhodrT = 0.;      }
 	    else if(superdrho[i] > 0 and superad[i]==0 )                 { ddrhodrT = superdrho[i]; }
@@ -569,7 +569,7 @@ double magma_ocean::solid_convection(double dt){
 	    /* dcw/dt - water evolution (advection-diffusion eq.) */
 	    RHS_c[i] = + (r_stag[i]*r_stag[i]) * kappah[i]   * rhup * (c_w[i+1] - c_w[i])/dr
 		-    (r_stag[i-1]*r_stag[i-1]) * kappah[i-1] * rhdn * (c_w[i] - c_w[i-1])/dr;
-
+	    
 	    if (v_perc[i] > 0){     RHS_c[i] -= (r_stag[i]*r_stag[i])     * v_perc[i] * rhup*c_w[i]; }
 	    else if (v_perc[i] < 0){RHS_c[i] += (r_stag[i-1]*r_stag[i-1]) * v_perc[i] * rhup*c_w[i]; }
 
@@ -610,7 +610,7 @@ double magma_ocean::solid_convection(double dt){
 	    // else if (Tnew[i] < Tlow[i]) { Tnew[i] = 0.5*(Tlow[i]+Thigh[i]); }
 	    // else if (Tnew[i] > Thigh[i]){ Tnew[i] = 0.5*(Tlow[i]+Thigh[i]); }
 
-	    if (isnan(Tnew[i])) exit(2);
+	    if (std::isnan(Tnew[i])) exit(2);
 	    
 	    if (j==(idiv-1) or j==0){ cout << i << "\t" << kappah[i] <<  "\t" << superad[i] << "\t" << superdrho[i] << "\t" << RHS[i]*idiv << "\t" << setprecision(6) << Told[i] << "\t - > \t" << Tnew[i] << "\t" << mu[i] << "\t" << (dTdr[i] - dTdr_ad[i])*dr << "\t" << dTdr_ad[i]*dr << "\t" << magma[i].melt_fraction() << endl; }
 	}
@@ -1031,7 +1031,7 @@ void magma_ocean::output(string file_out){
     string dlr = "\t";
     for (int i=0; i<n; i++){
 	double cc = c_w[i];
-	if (isnan(cc)){ cc = 1.; }
+	if (std::isnan(cc)){ cc = 1.; }
 	
         fout << magma[i].getr() << dlr << magma[i].getP()     << dlr << flush;
         fout << magma[i].getT() << dlr << magma[i].getalpha() << dlr << flush;
@@ -1050,7 +1050,7 @@ void magma_ocean::output(string file_out){
         
         /* density */
 	double rhos = magma[i].getrhos();
-	if (isnan(rhos)){ rhos = 1.; }
+	if (std::isnan(rhos)){ rhos = 1.; }
         fout << magma[i].getrho()  << dlr << rhos  << dlr;
         fout << magma[i].getrhol() << dlr << magma[i].getCp()   << dlr;
 	
@@ -1251,22 +1251,15 @@ void magma_ocean::therm_structure_liq(double Tpotl){
         double mf1  = 0.0;
         double plus = 0.;
         if (i != (n-1)){ mf1  = magma[i+1].melt_fraction(); }
-        if (is_settle == 1){
-            while (dT<5 or dT>150){
-                plus++;
-                dT= magma[i].recalc_adiabat(plus)*dP;
-                cout<<"Rev: dT = "<<dT<<endl;
-            }
-        }else{
-            while ((i<30 and (mf1-mf) > 0.025) or (dT<5 or dT>150)){
-                plus++;
-                dT= magma[i].recalc_adiabat(plus)*dP;
-                cout<<"rev: dT = "<<dT<<endl;
-		dT =7.5;
-		break;
-            }
-        }
-        
+	
+	while ((i<30 and (mf1-mf) > 0.025) or (dT<5 or dT>150)){
+	    plus++;
+	    dT= magma[i].recalc_adiabat(plus)*dP;
+	    cout<<"rev: dT = "<<dT<<endl;
+	    dT =7.5;
+	    break;
+	}
+	
 	cout << T << "\t" << mf << endl;
 	if (mf < 0.5){
 	    magma[i].setT(T+100);

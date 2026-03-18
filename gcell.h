@@ -45,7 +45,6 @@ class gcell{
     double           getrhol()   {return rhol;  };
     double           getalpha()  {return alpha; };
     double           getCp()     {return Cp; };
-    double           getKs()     {return Ks; };
     double           getdphidT() {return dphidT; };
     Matrix<double>   get_massm() {return massm;  };
     tensor1d<double> get_meltC() {return n_melt; };
@@ -75,7 +74,6 @@ class gcell{
     double           rhol;
     double           alpha;
     double           Cp;        /* J/(K*kg) */
-    double           Ks;        /* Pa       */
     double           dphidT;
     
     string           list_txt;
