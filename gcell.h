@@ -8,6 +8,8 @@
 #ifndef MO_gcell
 #define MO_gcell
 
+#include <tuple>
+#include <chrono>
 #include "../mo_thermodynamics/CGgibbsmin.h"
 #include "../const.h"
 #include "const_MO.h"
@@ -40,6 +42,7 @@ class gcell{
     double           getT(){return T;};
     double           getP(){return P;};
     double           getdP(){return dP;};
+    double           getTsol()   {return Tsol;  };
     double           getrho()    {return rho;   };
     double           getrhos()   {return rhos;  };
     double           getrhol()   {return rhol;  };
@@ -53,12 +56,12 @@ class gcell{
     tensor1d<double> get_masvec(){return mass_spec;};
     string           get_list()  {return list_txt;};
     
-    void             Gibbsmin_CG_simple();
-    void             Gibbsmin_CG_rho();
     double           melt_fraction();
     double           adiabat();
-
-    void             Gibbsmin_CG();
+    void             set_Tsolidus();
+    
+    void             Gibbsmin_CG(int mode = 0);
+    void             Gibbsmin_CG_rho();
     bool             issame_equili_species(tensor1d<double>&, tensor1d<double>&);
     
     void             find_pointer();
@@ -75,15 +78,27 @@ class gcell{
     double           alpha;
     double           Cp;        /* J/(K*kg) */
     double           dphidT;
+    double           Tsol;
     
+    int              m_comp;    /* size of n_melt & n_solid */
     string           list_txt;
     Matrix<double>   massm;
     tensor1d<double> n_melt;
     tensor1d<double> n_solid;
     tensor1d<double> mass_spec;
-    int              m_comp;    /* size of n_melt & n_solid */
+
+    double           P_upper = 26e9;
     
     void             adjust_zero(tensor1d<double>&);
+    void             add_liquid_species(vector<string>&, tensor1d<double>&);
+    tensor1d<double> restore_org_composition(tensor1d<double>&, vector<string>&);
+    tuple<vector<string>, tensor1d<double>> which_solid_species(tensor1d<double>&);
+    
+    double           deltamu(const tensor1d<double>&, const double, const double);
+    double           eq_pvprc(const double, const tensor1d<double>&);
+    tuple<tensor1d<double>, bool> Newton(    const tensor1d<double>&, const tensor1d<double>&);
+    tuple<tensor1d<double>, bool> Newton_exp(const tensor1d<double>&, const tensor1d<double>&);
+
 };
 
 /*--------------------------------------------------------------------------
