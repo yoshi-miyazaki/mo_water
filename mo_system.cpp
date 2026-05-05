@@ -364,7 +364,7 @@ double magma_ocean::calc_Trheo(int i, double P, double mf_target){
 	if (mfA > mf_target){ T1 = TA;  mf1 = mfA; }
 	else                { T0 = TA;  mf0 = mfA; }
 
-	// cout << T0 << "\t" << T1 << "\t" << mf0 << "\t" << mf1 << endl;
+	// cout << "calc_Trheo: " << T0 << "\t" << T1 << "\t Tsol: " << magma[i].getTsol() << "\t" << mf0 << "\t" << mf1 << endl;
     }
     
     magma[i].setT(T1);
@@ -471,7 +471,6 @@ double magma_ocean::solid_convection(double dt){
 	if (j==0){
 	    cout << "isep: " << superad[isep] << "\t" << T[isep] - T[isep+1] << "\t" << magma[isep].adiabat()*magma[isep].getdP() << endl;
 	}
-	    
 	
 	/* Estimate effective thermal diffusivity */
 	for (int i=isep; i>=0; i--){
@@ -599,7 +598,7 @@ double magma_ocean::solid_convection(double dt){
 
 	    if (std::isnan(Tnew[i])) exit(2);
 	    
-	    if (j==(idiv-1) or j==0){ cout << i << "\t" << kappah[i] <<  "\t" << superad[i] << "\t" << superdrho[i] << "\t" << RHS[i]*idiv << "\t" << setprecision(6) << Told[i] << "\t - > \t" << Tnew[i] << "\t" << mu[i] << "\t" << (dTdr[i] - dTdr_ad[i])*dr << "\t" << dTdr_ad[i]*dr << "\t" << magma[i].melt_fraction() << endl; }
+	    if (j==(idiv-1) or j==0){ cout << i << "\t" << setprecision(8) << kappah[i] <<  "\t" << superad[i] << "\t" << superdrho[i] << "\t" << RHS[i]*idiv << "\t" << setprecision(6) << Told[i] << "\t - > \t" << Tnew[i] << "\t" << mu[i] << "\t" << (dTdr[i] - dTdr_ad[i])*dr << "\t" << dTdr_ad[i]*dr << "\t" << magma[i].melt_fraction() << endl; }
 	}
 	if (j==(idiv-1) or j==0){ cout << isep+1 << " -- upper " <<  "\t" << 1.234 << "\t" << Told[isep+1] << "\t -> \t" << Tnew[isep+1] << endl << endl; }
 
@@ -1020,8 +1019,9 @@ void magma_ocean::output(string file_out){
 	double cc = c_w[i];
 	if (std::isnan(cc)){ cc = 1.; }
 	
-        fout << magma[i].getr() << dlr << magma[i].getP()     << dlr << flush;
-        fout << magma[i].getT() << dlr << magma[i].getalpha() << dlr << flush;
+        fout << fixed      << setprecision(6)  << magma[i].getr() << dlr;
+	fout << scientific <<                     magma[i].getP() << dlr;
+        fout << fixed      << setprecision(14) << magma[i].getT() << dlr << magma[i].getalpha() << dlr << flush;
         fout << magma[i].melt_fraction() << dlr << cc << dlr << flush;
         
         /* calculate Mg# = Mg/(Mg+Fe) */
@@ -1030,9 +1030,10 @@ void magma_ocean::output(string file_out){
         tensor1d<double>  n_melt  = magma[i].get_meltC();
 	
         tensor1d<double>  es = masst*n_solid,  em = masst*n_melt;
-        fout << es[0]/(es[0]+es[2]+1e-3) << dlr << em[0]/(em[0]+em[2]+1e-3) << dlr << flush;
+        fout << fixed << setprecision(6) << es[0]/(es[0]+es[2]+1e-3) << dlr << em[0]/(em[0]+em[2]+1e-3) << dlr << flush;
         
         /* composition */
+	fout << setprecision(12);
         for (int j=0; j<(int)n_solid.size(); j++){ fout << n_solid[j]+n_melt[j] << dlr << flush; }
         
         /* density */
@@ -1140,7 +1141,7 @@ void magma_ocean::read_input(string filename){
     }
     cout << "mo_system.cpp, read input: isep = " << isep << endl;
     
-    for (int i=isep; i>=0; i--){
+    for (int i=(isep+1); i>=0; i--){
 	magma[i].set_Tsolidus();
 	magma[i].Gibbsmin_CG(); cout << "*" << flush;
     }

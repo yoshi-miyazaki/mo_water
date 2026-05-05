@@ -25,6 +25,17 @@ gcell::gcell(const double r0, const double T0, const double P0, const double dP0
     MoleculeData_G _md(list_txt,T0,P0);
     mass_spec.resize(0.0,m_comp);
     for (int i=0; i<m_comp; i++){ mass_spec[i] = _md[i].getWeight(); }
+
+    /* store MgSiO3, FeSiO3, MgO, FeO indecies */
+    iMgSiO3 = -1, iFeSiO3 = -1, iMgO = -1, iFeO = -1;
+    auto basename = [](const string& s){ return s.substr(0, s.find('(')); };
+    for (int k=0; k<_md.getnumofMolecule(); k++){
+	string base = basename(_md[k].getMoleculeName());
+	if (base == "MgSiO3"){ iMgSiO3 = k; continue;}
+	if (base == "FeSiO3"){ iFeSiO3 = k; continue;}
+	if (base == "MgO")   { iMgO = k; continue;}
+	if (base == "FeO")   { iFeO = k; continue;}
+    }    
     
     /* store mass balance matrix */
     massBalance    _mb(_md);
@@ -184,7 +195,7 @@ void gcell::Gibbsmin_CG_rho(){
 	    active_idx.push_back(j);
 	}
     }
-
+    
     tensor1d<double> nbest_active(0.0, active_idx.size());
     for (int j=0; j<(int)nbest_active.size(); j++){ nbest_active[j] = nbest[active_idx[j]]; }
     
@@ -312,15 +323,6 @@ tuple<vector<string>, tensor1d<double>> gcell::which_solid_species(tensor1d<doub
 		// for (int j=0; j<(int)n_init.size(); j++){ cout << n_init[j] << "\t"; }
 		// cout << "@ " << T << " K in mid-mantle. Tsol = " << Tsol << endl;
 		
-		int iMgSiO3 = -1, iFeSiO3 = -1, iMgO = -1, iFeO = -1;
-		for (int k=0; k<(int)list_species.size(); k++){
-		    string base = basename(list_species[k]);
-		    if (base == "MgSiO3"){ iMgSiO3 = k; continue;}
-		    if (base == "FeSiO3"){ iFeSiO3 = k; continue;}
-		    if (base == "MgO")   { iMgO = k; continue;}
-		    if (base == "FeO")   { iFeO = k; continue;}
-		}
-
 		n_convert[iMgSiO3] = n_melt[6] * n_melt[4] / (n_melt[4] + n_melt[5]);
 		n_convert[iFeSiO3] = n_melt[6] * n_melt[5] / (n_melt[4] + n_melt[5]);
 		n_convert[iMgO]    = n_melt[4] - n_convert[iMgSiO3];
@@ -349,7 +351,7 @@ tuple<vector<string>, tensor1d<double>> gcell::which_solid_species(tensor1d<doub
 	    
 	    if (nosolid){ nbest_active = 0; }
 
-	    /*
+
 	    cout << "nbest_active.size()=" << nbest_active.size() 
 		 << " active_idx.size()=" << active_idx.size()
 		 << " slist.size()=" << slist.getnumofMolecule() << endl;
@@ -357,7 +359,8 @@ tuple<vector<string>, tensor1d<double>> gcell::which_solid_species(tensor1d<doub
 	    for (int j=0; j<nbest_active.size(); j++){
 		cout << slist[active_idx[j]].getMoleculeName() << "\t" << nbest_active[j] << endl;
 	    }
-	    */
+	    for (int j=0; j<n_init.size(); j++){ cout << n_init[j] << "\t"; } cout << endl;
+
 	    
 	    list_species = active_species;
 	    n_convert = nbest_active;
@@ -365,7 +368,7 @@ tuple<vector<string>, tensor1d<double>> gcell::which_solid_species(tensor1d<doub
 	
 	/* append liquid species to the stable solid assemblage */
 	
-	add_liquid_species(list_species, n_convert);
+	add_liquid_species(list_species, n_convert, n_init);
 	
 	// for (int k=0; k<(int)list_species.size(); k++){ cout << list_species[k] << "\t" << n_convert[k] << endl; }
     }
@@ -373,7 +376,7 @@ tuple<vector<string>, tensor1d<double>> gcell::which_solid_species(tensor1d<doub
 	
     return forward_as_tuple(list_species, n_convert);
 }
-void gcell::add_liquid_species(vector<string>& solid_species, tensor1d<double>& n_conv){
+void gcell::add_liquid_species(vector<string>& solid_species, tensor1d<double>& n_conv, tensor1d<double>& n_init){
     /*
       Adds liquid species to the stable solid assemblage.
       expands n_convert by 3 to accommodate moles of MgO(l), FeO(l), and SiO2(l) 
@@ -381,9 +384,9 @@ void gcell::add_liquid_species(vector<string>& solid_species, tensor1d<double>& 
     int m_conv = n_conv.size(), m_comp = n_melt.size();
     n_conv.resize(0.0, m_conv+3);
     
-    solid_species.push_back("MgO(l)");   n_conv[m_conv]   = n_melt[m_comp-3];
-    solid_species.push_back("FeO(l)");   n_conv[m_conv+1] = n_melt[m_comp-2];
-    solid_species.push_back("SiO2(l)");  n_conv[m_conv+2] = n_melt[m_comp-1];
+    solid_species.push_back("MgO(l)");   n_conv[m_conv]   = n_init[m_comp-3];
+    solid_species.push_back("FeO(l)");   n_conv[m_conv+1] = n_init[m_comp-2];
+    solid_species.push_back("SiO2(l)");  n_conv[m_conv+2] = n_init[m_comp-1];
 }
 tensor1d<double> gcell::restore_org_composition(tensor1d<double>& n_in, vector<string>& list_species){
     /* 
@@ -430,8 +433,38 @@ void gcell::Gibbsmin_CG(int mode){
     tensor1d<double>  n_init = n_melt + n_solid;
     adjust_zero(n_init);
 
+    
+    /* mode = 1 is used in calc_Trheo, which only needs equilibrium composition (no alpha, Cp, etc.)
+       ... b/c we search for range of temperature, composition is reset before performing minimization */
+    if (mode == 1){
+	MoleculeData_G    slist_init(list_txt, T, P);
+	massBalance       massbo_init(slist_init);
+	Matrix<double>    massm = massbo_init.get_massBalance().transpose();
+	tensor1d<double>  el    = massm * n_init;
+	
+	tensor1d<double>  atom = massbo_init.get_atomic();
+	auto basename = [](const string& s){ return s.substr(0, s.find('(')); };
+	
+
+	double nMgO, nFeO, nSiO2;
+	for (int k=0; k<(int)el.size(); k++){
+	    if      (int(atom[k]) == 12){ nMgO = el[k]; }
+	    else if (int(atom[k]) == 26){ nFeO = el[k]; }
+	    else if (int(atom[k]) == 14){ nSiO2= el[k]; }
+	}
+	n_init = 0;  // reset n_init and re-store to the solid part
+	bool dMgSiO3=false, dFeSiO3=false, dMgO=false, dFeO=false;
+	for (int j=0; j<slist_init.getnumofMolecule(); j++){
+	    string base = basename(slist_init[j].getMoleculeName());
+	    if      (base == "MgSiO3" and !dMgSiO3){ n_init[j] = nSiO2 * nMgO / (nMgO + nFeO);         dMgSiO3 = true; }
+	    else if (base == "FeSiO3" and !dFeSiO3){ n_init[j] = nSiO2 * nFeO / (nMgO + nFeO);         dFeSiO3 = true; }
+	    else if (base == "MgO"    and !dMgO)   { n_init[j] = nMgO  - nSiO2 * nMgO / (nMgO + nFeO); dMgO    = true; }
+	    else if (base == "FeO"    and !dFeO)   { n_init[j] = nFeO  - nSiO2 * nFeO / (nMgO + nFeO); dFeO    = true; }
+	}
+    }
+
     tensor1d<double> save;
-    if (P < P_upper or T < Tsol){ // checking purpose
+    if (P < P_upper or T < Tsol or 1){ // checking purpose
 	MoleculeData_G    slist_org(list_txt, T, P);
 	massBalance      massbo_org(slist_org);
 	Matrix<double>   mx = massbo_org.get_massBalance().transpose();
@@ -440,9 +473,10 @@ void gcell::Gibbsmin_CG(int mode){
 	if (P < 10e9){
 	    for (int j=0; j<ee.size(); j++){ cout << ee[j] << "\t"; } cout << " ? " << endl;
 	}
-	// for (int j=0; j<n_init.size(); j++){ cout << n_init[j] << "\t"; } cout << " . " << endl;
+	// for (int j=0; j<n_init.size(); j++){ cout << n_init[j] << "\t"; } cout << " .. " << endl;
 	save = ee;
     }
+
     
     /* Step 0: Calculate solidus temperature */
     // cout << "Tsol: " << Tsol << "\t" << T << endl;
@@ -585,7 +619,7 @@ void gcell::Gibbsmin_CG(int mode){
 	cout << res.getdn().norm() << "\t" << resT.getdn().norm() << "\t" << resTT.getdn().norm() << endl;
 	// exit(2);
     }
-
+    
     if (P < 10e9){ // P_upper){
 	MoleculeData_G    slist_org(list_txt, T, P);
 	massBalance      massbo_org(slist_org);
@@ -602,7 +636,7 @@ void gcell::Gibbsmin_CG(int mode){
     }
     
     chrono::high_resolution_clock::time_point t2 = chrono::high_resolution_clock::now();
-    cout << P/1e9 << " GPa, \t T = " << T << " K.\t Tsol = " << Tsol << "\t t2= " << chrono::duration<double,std::milli>(t2-t1).count()  << endl;
+    // cout << P/1e9 << " GPa, \t T = " << T << " K.\t Tsol = " << Tsol << "\t t2= " << chrono::duration<double,std::milli>(t2-t1).count()  << endl;
 }
 bool gcell::issame_equili_species(tensor1d<double>& n0, tensor1d<double>& n1){
     /* check the sizes of two arrays first */
@@ -719,7 +753,7 @@ void gcell::set_Tsolidus(){
         
         T0 = 300;   mu0 = deltamu(q,T0,P);
         T1 = 12000; mu1 = deltamu(q,T1,P);
-        
+
         /* bisection search */
         while (abs(T1-T0) > 0.01){
             double TA = (T0+T1)/2.0;
@@ -732,8 +766,8 @@ void gcell::set_Tsolidus(){
         }
     }
 
-    if (Tsol > 10000){ Tsol = 0.; }
-    else             { Tsol = (T0+T1)/2; }
+    if (T0 > 10000){ Tsol = 0.; }
+    else           { Tsol = (T0+T1)/2; }
 }
 double gcell::deltamu(const tensor1d<double>& q, const double Ti, const double Pi){
     /* thermodynamic parameters */
@@ -817,6 +851,10 @@ double gcell::eq_pvprc(const double dx, const tensor1d<double>& q){
     if (std::isnan(dxlogx)){
         cout << "dlog_dx = " << log(nMgO/nFeO) << " + " << log(nFepv/nMgpv) << " = " << dxlogx << endl;
         cout << "nMgO? " << nMgO << endl;
+
+	tensor1d<double> nt = n_melt + n_solid;
+	for (int j=0; j<nt.size(); j++){ cout << nt[j] << "\t"; } cout << endl;
+	exit(2);
     }
     return dxlogx;
 }

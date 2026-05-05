@@ -87,10 +87,11 @@ class gcell{
     tensor1d<double> n_solid;
     tensor1d<double> mass_spec;
 
+    int              iMgSiO3, iFeSiO3, iMgO, iFeO;
     double           P_upper = 26e9;
     
     void             adjust_zero(tensor1d<double>&);
-    void             add_liquid_species(vector<string>&, tensor1d<double>&);
+    void             add_liquid_species(vector<string>&, tensor1d<double>&, tensor1d<double>&);
     tensor1d<double> restore_org_composition(tensor1d<double>&, vector<string>&);
     tuple<vector<string>, tensor1d<double>> which_solid_species(tensor1d<double>&);
     
