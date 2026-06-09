@@ -10,6 +10,7 @@
 
 #include <tuple>
 #include <chrono>
+// #include <omp.h>
 #include "../mo_thermodynamics/CGgibbsmin.h"
 #include "../const.h"
 #include "const_MO.h"
@@ -126,6 +127,7 @@ class magma_ocean{
     int               n;
     tensor1d<gcell>   magma;
     tensor1d<double>  r_stag;
+    tensor1d<double>  r2_stag;
     tensor1d<double>  v_perc;
     tensor1d<double>  c_w;
     tensor1d<double>  M_layer;
@@ -138,6 +140,11 @@ class magma_ocean{
     /* atmosphere & core temperatuers */
     double           Tsurf;
     double           Tcore;
+    double           Trheo_above;
+    double           Tfront_above;
+
+    /* planetary parameters */
+    double           D_matrix;
     double           g;
     
     /* atmosphere related */
@@ -162,7 +169,7 @@ class magma_ocean{
     double  find_rigid_boundary();
     double  solid_convection(double);
     double  heat_capacity(double, double);
-    double  calc_Trheo(int, double, double);
+    double  calc_Trheo(int, double);
     double  dTliq_Tsol(double);
     
     void    compact(double, const tensor1d<double>&);
