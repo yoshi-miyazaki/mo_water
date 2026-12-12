@@ -10,9 +10,9 @@
 
 const double CpSi = 1000;   /* heat capacity of Fe metal */
 const double CpFe = 800;    /* heat capacity of Fe metal */
-const double g    = 9.8;    /* gravitational constant */
 const double Mcore  = (1.835+0.09675)*1e24;
-
+const double ME     = 5.97e24;
+const double rE = 6371e3;
 
 const double kappa = 1e-6;
 

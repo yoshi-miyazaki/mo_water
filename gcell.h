@@ -10,7 +10,8 @@
 
 #include <tuple>
 #include <chrono>
-// #include <omp.h>
+#include <algorithm>
+#include <omp.h>
 #include "../mo_thermodynamics/CGgibbsmin.h"
 #include "../const.h"
 #include "const_MO.h"
@@ -68,6 +69,9 @@ class gcell{
     void             find_pointer();
     double           recalc_adiabat(double plus = 10);
 
+    // move to private
+    double           set_Tsolidus_rnpv();
+    
  private:
     double           r;
     double           T;
@@ -77,29 +81,34 @@ class gcell{
     double           rhos;
     double           rhol;
     double           alpha;
-    double           Cp;        /* J/(K*kg) */
+    double           Cp;        // J/(K*kg)
     double           dphidT;
     double           Tsol;
     
-    int              m_comp;    /* size of n_melt & n_solid */
+    int              m_comp;    // size of n_melt & n_solid
     string           list_txt;
     Matrix<double>   massm;
     tensor1d<double> n_melt;
     tensor1d<double> n_solid;
     tensor1d<double> mass_spec;
 
+    // material properties
     int              iMgSiO3, iFeSiO3, iMgO, iFeO;
-    double           P_upper = 26e9;
+    double           P_olivine = 12e9;
+    double           P_upper   = 26e9;
+    tensor1d<double> W0;
     
     void             adjust_zero(tensor1d<double>&);
     void             add_liquid_species(vector<string>&, tensor1d<double>&, tensor1d<double>&);
     tensor1d<double> restore_org_composition(tensor1d<double>&, vector<string>&);
     tuple<vector<string>, tensor1d<double>> which_solid_species(tensor1d<double>&);
     
-    double           deltamu(const tensor1d<double>&, const double, const double);
     double           eq_pvprc(const double, const tensor1d<double>&);
-    tuple<tensor1d<double>, bool> Newton(    const tensor1d<double>&, const tensor1d<double>&);
-    tuple<tensor1d<double>, bool> Newton_exp(const tensor1d<double>&, const tensor1d<double>&);
+    double           eq_rnpv (const double, const tensor1d<double>&);
+    tuple<double,double,double>        deltamu(const tensor1d<double>&, const double, const double);
+    tuple<string,double,double,double> deltamu_rnpv(const tensor1d<double>&, const double, const double);
+    tuple<tensor1d<double>, bool>      Newton(    const tensor1d<double>&, const tensor1d<double>&);
+    tuple<tensor1d<double>, bool>      Newton_exp(const tensor1d<double>&, const tensor1d<double>&);
 
 };
 
@@ -115,6 +124,7 @@ class magma_ocean{
     
     void  setTsurf(double Ts){ Tsurf = Ts; }
     void  setTcore(double Tc){ Tcore = Tc; }
+    void  record_totalC(double);
     
     double getTcore(){ return Tcore; }
     
@@ -137,13 +147,16 @@ class magma_ocean{
 
     double           kappa_prev;
     
-    /* atmosphere & core temperatuers */
+    // atmosphere & core temperatuers
     double           Tsurf;
     double           Tcore;
+    
+    //
+    int              isep_calced;
     double           Trheo_above;
     double           Tfront_above;
 
-    /* planetary parameters */
+    // planetary parameters
     double           D_matrix;
     double           g;
     
@@ -164,13 +177,13 @@ class magma_ocean{
 
     /* mantle thermal evolution */
     void    set_adiabat(double);
-    void    set_adiabat_up(int);
     void    set_rigid_boundary(double);
     double  find_rigid_boundary();
-    double  solid_convection(double);
+    double  solid_convection(double, double, double);
     double  heat_capacity(double, double);
     double  calc_Trheo(int, double);
-    double  dTliq_Tsol(double);
+    double  calc_Trheo(int, double, double, double);
+    double  Tpotl_at_Prheo(double);
     
     void    compact(double, const tensor1d<double>&);
     tensor1d<double>  percolation_velocity(double);
@@ -180,6 +193,7 @@ class magma_ocean{
     void    homogenize();
     
     /* solver */
+    double quadratic_root      (double, double, double);
     void   solve_Crank_Nicolson(tensor1d<double>&, tensor1d<double>&, tensor1d<double>&, tensor1d<double>&);
     void   solve_tridiag       (tensor1d<double>&, tensor1d<double>&, tensor1d<double>&, tensor1d<double>&);
     void   solve_explicit      (tensor1d<double>&, tensor1d<double>&, tensor1d<double>&, tensor1d<double>&);

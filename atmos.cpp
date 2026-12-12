@@ -19,7 +19,8 @@ void magma_ocean::read_Fconv_Tsurf(string filename){
     /* read line by line */
     while (!fin.eof()){
 	double aconv, bsurf, tmp, tmp2;
-	fin >> tmp >>  bsurf >> tmp2 >> aconv;
+	// fin >> tmp >>  bsurf >> tmp2 >> aconv; // old version
+	fin >> bsurf >> aconv >> tmp;
 	if (bsurf == 0){ break; } // in case eof() is not working
 	
 	v_Fconv.push_back(aconv);
